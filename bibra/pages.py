@@ -162,3 +162,42 @@ def resolve_page_indices(pages: list[int], n_pages: int) -> list[int]:
         if 0 <= idx < n_pages:
             indices.add(idx)
     return sorted(indices)
+
+
+def _format_run(run: list[int]) -> str:
+    """Format one consecutive run of 1-based page numbers as a spec item."""
+    if len(run) < 3:
+        return ",".join(str(p) for p in run)
+    return f"{run[0]}-{run[-1]}"
+
+
+def format_page_spec(pages: list[int]) -> str:
+    """Format 1-based page numbers as a compact, human-friendly spec string.
+
+    Runs of at least three consecutive numbers are compressed into a range;
+    shorter runs are listed individually, e.g. ``[1, 2, 3, 4, 5, 6, -2,
+    -1]`` -> ``"1-6,-2,-1"``. Positive pages come first in ascending order,
+    then negative pages in ascending order. Input order and duplicates are
+    normalized away, so the output always parses back to the same set of
+    pages via :func:`parse_page_spec`.
+
+    Args:
+        pages: 1-based page numbers (negative counts from the last page).
+
+    Returns:
+        Comma-separated page specification string.
+
+    Raises:
+        ValueError: If the page list is empty.
+    """
+    if not pages:
+        raise ValueError("Empty page specification")
+    ordered = sorted(p for p in set(pages) if p > 0)
+    ordered += sorted(p for p in set(pages) if p < 0)
+    runs: list[list[int]] = []
+    for p in ordered:
+        if runs and p == runs[-1][-1] + 1:
+            runs[-1].append(p)
+        else:
+            runs.append([p])
+    return ",".join(_format_run(run) for run in runs)

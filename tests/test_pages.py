@@ -297,6 +297,11 @@ class TestFormatPageSpec:
         with pytest.raises(ValueError, match="Empty"):
             format_page_spec([])
 
+    def test_zero_page_raises(self):
+        """Page 0 is rejected, mirroring parse_page_spec."""
+        with pytest.raises(ValueError, match="Page 0"):
+            format_page_spec([1, 0, 2])
+
     def test_round_trip(self):
         """The formatted spec parses back to the same set of pages."""
         pages = [1, 2, 3, 4, 5, 6, -2, -1]

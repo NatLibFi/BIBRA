@@ -188,10 +188,12 @@ def format_page_spec(pages: list[int]) -> str:
         Comma-separated page specification string.
 
     Raises:
-        ValueError: If the page list is empty.
+        ValueError: If the page list is empty or includes page 0.
     """
     if not pages:
         raise ValueError("Empty page specification")
+    if 0 in pages:
+        raise ValueError("Page 0 is not a valid page number in the list")
     ordered = sorted(p for p in set(pages) if p > 0)
     ordered += sorted(p for p in set(pages) if p < 0)
     runs: list[list[int]] = []

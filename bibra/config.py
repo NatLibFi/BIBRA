@@ -5,6 +5,7 @@ with support for environment variable interpolation.
 """
 
 import importlib
+import logging
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -15,7 +16,9 @@ from pydantic import ValidationError
 
 from bibra.backend import BaseBackend
 from bibra.env import interpolate_dict_values, interpolate_env_vars
-from bibra.pages import DEFAULT_PAGES, parse_pages
+from bibra.pages import DEFAULT_PAGES, normalize_pages
+
+logger = logging.getLogger(__name__)
 
 
 class ConfigError(Exception):
@@ -98,30 +101,6 @@ class ProjectConfig:
     api_key: str | None = None
     extra_headers: dict[str, str] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
-
-
-def _project_pages(extra: dict[str, Any]) -> list[int]:
-    """Return the project's configured pages, falling back to the default.
-
-    The pages setting may be a list of 1-based page numbers or a page
-    specification string, normalized via ``parse_pages``. Values that do
-    not parse to a non-empty list of non-zero integers (including page 0)
-    fall back to ``DEFAULT_PAGES``.
-    """
-    raw = extra.get("pages")
-    try:
-        pages = parse_pages(raw) if isinstance(raw, (str, list)) else None
-    except ValueError:
-        return list(DEFAULT_PAGES)
-    if (
-        not isinstance(pages, list)
-        or not pages
-        or not all(
-            isinstance(p, int) and not isinstance(p, bool) and p != 0 for p in pages
-        )
-    ):
-        return list(DEFAULT_PAGES)
-    return pages
 
 
 def _parse_extra_headers(extra_headers: Any, project_id: str) -> dict[str, str] | None:
@@ -288,6 +267,28 @@ class ProjectRegistry:
             ) from e
         return backend_class(**kwargs)
 
+    def _project_pages(self, project: ProjectConfig) -> list[int]:
+        """Return the project's configured pages, falling back to the default.
+
+        The pages setting is validated with the same PagesList schema the
+        backends use, so the page-0 rule, the non-empty rule, and the
+        MAX_PAGES cap apply identically. An invalid value is logged and
+        ``DEFAULT_PAGES`` is returned so listing stays available; the
+        backend will still reject the project at extract time with a clear
+        config error.
+        """
+        raw = project.extra.get("pages")
+        pages = normalize_pages(raw)
+        if pages is not None:
+            return pages
+        if raw is not None:
+            logger.warning(
+                "Invalid pages setting for project '%s': %r; using default pages",
+                project.id,
+                raw,
+            )
+        return list(DEFAULT_PAGES)
+
     def list_projects(self) -> list[dict[str, Any]]:
         """List all configured projects.
 
@@ -303,7 +304,7 @@ class ProjectRegistry:
                 "id": project.id,
                 "name": project.name,
                 "description": f"Project using {project.backend} backend",
-                "pages": _project_pages(project.extra),
+                "pages": self._project_pages(project),
             }
             for project in self._projects.values()
         ]

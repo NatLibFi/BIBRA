@@ -10,7 +10,7 @@ may be written as a comma-separated list (e.g. ``1,2,3,-1``) or with
 import re
 from typing import Annotated, Any
 
-from pydantic import Field
+from pydantic import Field, TypeAdapter, ValidationError
 from pydantic.functional_validators import AfterValidator, BeforeValidator
 
 # Default pages: first six + last two, matching the previous hardcoded
@@ -141,6 +141,32 @@ PagesList = Annotated[
     AfterValidator(_no_zero_pages),
     Field(min_length=1, max_length=MAX_PAGES),
 ]
+
+# Shared adapter for validating pages settings against the PagesList schema
+# outside of models.
+_PAGES_LIST_ADAPTER: TypeAdapter[list[int]] = TypeAdapter(PagesList)
+
+
+def normalize_pages(raw: Any) -> list[int] | None:
+    """Validate a raw pages setting against the PagesList schema.
+
+    Accepts a list of 1-based page numbers or a page specification
+    string and applies the same page-0 rule, non-empty rule, and
+    MAX_PAGES cap as the backends.
+
+    Args:
+        raw: Raw pages value, typically from a project's extra config.
+
+    Returns:
+        The validated page list, or None for unset values, other
+        types, or values that fail validation.
+    """
+    if raw is None or not isinstance(raw, (str, list)):
+        return None
+    try:
+        return _PAGES_LIST_ADAPTER.validate_python(raw)
+    except (ValueError, ValidationError):
+        return None
 
 
 def resolve_page_indices(pages: list[int], n_pages: int) -> list[int]:

@@ -18,6 +18,7 @@ from bibra.net_security import (
     UrlFetchPolicy,
     load_url_fetch_policy,
 )
+from bibra.pages import DEFAULT_PAGES, MAX_PAGES
 
 
 class TestProjectRegistry:
@@ -374,6 +375,107 @@ class TestProjectRegistry:
         projects = registry.load()
 
         assert projects["test_project"].extra["model"] == 42
+
+
+class TestProjectPagesNormalization:
+    """Tests for project pages normalization in list_projects."""
+
+    def _registry_with_pages(self, tmp_path: Path, pages_toml: str) -> ProjectRegistry:
+        """Build a registry for one project with the given pages TOML value."""
+        config_file = tmp_path / "projects.toml"
+        config_file.write_text(
+            f'[proj_a]\nname = "Project A"\nbackend = "dummy"\n{pages_toml}'
+        )
+        registry = ProjectRegistry(str(config_file))
+        registry.load()
+        return registry
+
+    def _listed_pages(self, registry: ProjectRegistry) -> list[int]:
+        return registry.list_projects()[0]["pages"]
+
+    def test_unset_pages_fall_back_to_default(self, tmp_path: Path):
+        """A project without a pages setting lists the default pages."""
+        registry = self._registry_with_pages(tmp_path, "")
+
+        assert self._listed_pages(registry) == list(DEFAULT_PAGES)
+
+    def test_valid_list_is_normalized(self, tmp_path: Path):
+        """A valid pages list is surfaced as normalized page numbers."""
+        registry = self._registry_with_pages(tmp_path, "pages = [1, 2, 3, 4, -1]\n")
+
+        assert self._listed_pages(registry) == [1, 2, 3, 4, -1]
+
+    def test_spec_string_is_normalized(self, tmp_path: Path):
+        """A page spec string is parsed to a normalized page list."""
+        registry = self._registry_with_pages(tmp_path, 'pages = "1-4,-2--1"\n')
+
+        assert self._listed_pages(registry) == [1, 2, 3, 4, -2, -1]
+
+    def test_list_over_max_pages_falls_back_to_default(self, tmp_path: Path):
+        """A list longer than MAX_PAGES falls back to the default pages."""
+        pages = list(range(1, MAX_PAGES + 2))
+        registry = self._registry_with_pages(tmp_path, f"pages = {pages}\n")
+
+        assert self._listed_pages(registry) == list(DEFAULT_PAGES)
+
+    def test_spec_string_over_max_pages_falls_back_to_default(self, tmp_path: Path):
+        """A spec string over MAX_PAGES falls back to the default pages."""
+        registry = self._registry_with_pages(tmp_path, f'pages = "1-{MAX_PAGES + 1}"\n')
+
+        assert self._listed_pages(registry) == list(DEFAULT_PAGES)
+
+    def test_list_with_page_zero_falls_back_to_default(self, tmp_path: Path):
+        """A pages list containing 0 falls back to the default pages."""
+        registry = self._registry_with_pages(tmp_path, "pages = [1, 0, 2]\n")
+
+        assert self._listed_pages(registry) == list(DEFAULT_PAGES)
+
+    def test_spec_string_with_page_zero_falls_back_to_default(self, tmp_path: Path):
+        """A spec string containing page 0 falls back to the default pages."""
+        registry = self._registry_with_pages(tmp_path, 'pages = "1,0,2"\n')
+
+        assert self._listed_pages(registry) == list(DEFAULT_PAGES)
+
+    def test_numeric_string_items_are_coerced_like_backends(self, tmp_path: Path):
+        """Numeric string items are coerced to ints, same as the backend lax
+        PagesList validation, so the value is surfaced, not a fallback."""
+        registry = self._registry_with_pages(tmp_path, 'pages = ["1", 2]\n')
+
+        assert self._listed_pages(registry) == [1, 2]
+
+    @pytest.mark.parametrize(
+        "pages_toml",
+        ['pages = ["a", 2]', "pages = true", "pages = 5"],
+        ids=["non-numeric-item", "bool", "scalar-int"],
+    )
+    def test_non_numeric_pages_fall_back_to_default(
+        self, tmp_path: Path, pages_toml: str
+    ):
+        """Pages values with non-integer items fall back to the default pages."""
+        registry = self._registry_with_pages(tmp_path, pages_toml)
+
+        assert self._listed_pages(registry) == list(DEFAULT_PAGES)
+
+    def test_invalid_string_falls_back_with_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        """An invalid spec string falls back to the default pages with a warning."""
+        registry = self._registry_with_pages(tmp_path, 'pages = "bogus"\n')
+
+        assert self._listed_pages(registry) == list(DEFAULT_PAGES)
+        assert "Invalid pages setting" in caplog.text
+        assert "proj_a" in caplog.text
+        assert "'bogus'" in caplog.text
+
+    def test_valid_pages_do_not_log_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        """Valid pages values (list and spec string) do not log a warning."""
+        for pages_toml in ("pages = [1, 2, 3]", 'pages = "2,-3--1"'):
+            registry = self._registry_with_pages(tmp_path, pages_toml)
+
+            assert self._listed_pages(registry)
+            assert "Invalid pages setting" not in caplog.text
 
 
 class TestProjectConfig:

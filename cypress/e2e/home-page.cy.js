@@ -73,7 +73,7 @@ describe('Home Page', () => {
     cy.get('input[type=file]').selectFile('cypress/fixtures/test-document.pdf', {force: true})
     cy.get('.btn-submit').click()
     // Check that the entered value is sent as a form field
-    cy.get('@extractRequest').then((interception) => {
+    cy.wait('@extractRequest').then((interception) => {
       expect(multipartField(interception.request, 'pages')).to.eq('1-3')
     })
   })
@@ -87,7 +87,7 @@ describe('Home Page', () => {
     cy.get('input[type=file]').selectFile('cypress/fixtures/test-document.pdf', {force: true})
     cy.get('.btn-submit').click()
     // Check that no pages form field is sent
-    cy.get('@extractRequest').then((interception) => {
+    cy.wait('@extractRequest').then((interception) => {
       expect(multipartField(interception.request, 'pages')).to.be.null
     })
   })

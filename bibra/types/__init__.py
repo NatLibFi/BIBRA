@@ -24,6 +24,16 @@ class ProjectInfo(BaseModel):
         description="Short description of the project",
         examples=["Project using dummy backend"],
     )
+    pages: str = Field(
+        ...,
+        description=(
+            "The project's configured pages as a page specification: "
+            "comma-separated 1-based page numbers; negative counts from "
+            "the last page; consecutive runs of at least three pages are "
+            "compressed into a range (e.g. 1-6,-2,-1)"
+        ),
+        examples=["1-6,-2,-1"],
+    )
 
 
 class Projects(BaseModel):

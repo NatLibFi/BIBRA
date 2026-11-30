@@ -22,8 +22,14 @@ from bibra.net_security import (
     load_url_fetch_policy,
     redact_url,
 )
-from bibra.pages import PAGES_FORM_PATTERN, parse_page_spec
-from bibra.types import MarcRecord, Projects, PublicationMetadata, Version
+from bibra.pages import PAGES_FORM_PATTERN, format_page_spec, parse_page_spec
+from bibra.types import (
+    MarcRecord,
+    ProjectInfo,
+    Projects,
+    PublicationMetadata,
+    Version,
+)
 
 # The pattern and description are published in the OpenAPI schema and
 # enforced by form validation: values that do not match the pattern
@@ -131,10 +137,19 @@ async def root():
 async def list_projects(registry: Annotated[ProjectRegistry, Depends(get_registry)]):
     """Return a list of configured projects."""
     try:
-        projects = registry.list_projects()
+        raw_projects = registry.list_projects()
     except ConfigError as e:
         logger.exception("Configuration error")
         raise HTTPException(status_code=500, detail=str(e))
+    projects = [
+        ProjectInfo(
+            id=p["id"],
+            name=p["name"],
+            description=p["description"],
+            pages=format_page_spec(p["pages"]),
+        )
+        for p in raw_projects
+    ]
     return {"projects": projects}
 
 

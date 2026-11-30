@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from bibra.backend import BaseBackend
 from bibra.env import interpolate_dict_values, interpolate_env_vars
+from bibra.pages import DEFAULT_PAGES, parse_pages
 
 
 class ConfigError(Exception):
@@ -97,6 +98,30 @@ class ProjectConfig:
     api_key: str | None = None
     extra_headers: dict[str, str] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+def _project_pages(extra: dict[str, Any]) -> list[int]:
+    """Return the project's configured pages, falling back to the default.
+
+    The pages setting may be a list of 1-based page numbers or a page
+    specification string, normalized via ``parse_pages``. Values that do
+    not parse to a non-empty list of non-zero integers (including page 0)
+    fall back to ``DEFAULT_PAGES``.
+    """
+    raw = extra.get("pages")
+    try:
+        pages = parse_pages(raw) if isinstance(raw, (str, list)) else None
+    except ValueError:
+        return list(DEFAULT_PAGES)
+    if (
+        not isinstance(pages, list)
+        or not pages
+        or not all(
+            isinstance(p, int) and not isinstance(p, bool) and p != 0 for p in pages
+        )
+    ):
+        return list(DEFAULT_PAGES)
+    return pages
 
 
 def _parse_extra_headers(extra_headers: Any, project_id: str) -> dict[str, str] | None:
@@ -267,7 +292,8 @@ class ProjectRegistry:
         """List all configured projects.
 
         Returns:
-            List of project info dictionaries.
+            List of project info dictionaries, each carrying the
+            project's configured pages as a list of 1-based page numbers.
         """
         if not self._projects:
             self.load()
@@ -277,6 +303,7 @@ class ProjectRegistry:
                 "id": project.id,
                 "name": project.name,
                 "description": f"Project using {project.backend} backend",
+                "pages": _project_pages(project.extra),
             }
             for project in self._projects.values()
         ]

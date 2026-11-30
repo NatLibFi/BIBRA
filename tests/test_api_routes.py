@@ -9,6 +9,7 @@ from fastapi.routing import APIRoute
 from pydantic import HttpUrl
 
 from bibra.api.v0.routes import (
+    convert,
     extract,
     extract_url,
     get_registry,
@@ -28,7 +29,7 @@ from bibra.net_security import (
     UnsupportedContentTypeError,
     UrlPolicyError,
 )
-from bibra.types import PublicationMetadata
+from bibra.types import MarcField, MarcRecord, PublicationMetadata
 
 MOCK_PDF_BYTES = b"%PDF-1.4 mock content"
 DUMMY_URL = HttpUrl("https://example.com/paper.pdf")
@@ -94,8 +95,9 @@ class TestAPIRoutes:
             ("/projects", {"GET"}),
             ("/projects/{project_id}/extract", {"POST"}),
             ("/projects/{project_id}/extract-url", {"POST"}),
+            ("/convert", {"POST"}),
         ],
-        ids=["root", "projects", "extract", "extract-url"],
+        ids=["root", "projects", "extract", "extract-url", "convert"],
     )
     def test_route_exists_with_method(self, path, methods):
         """Each documented route exists and accepts exactly the expected methods."""
@@ -115,6 +117,41 @@ class TestAPIRoutes:
         # Should have the default project from tests/projects.toml
         project_ids = [p["id"] for p in result["projects"]]
         assert "dummy" in project_ids
+
+    async def test_convert_returns_marc_record(self):
+        """The /convert endpoint should return a MarcRecord for metadata."""
+        registry = ProjectRegistry()
+        metadata = await extract(project_id="dummy", files=[], registry=registry)
+        result = await convert(metadata)
+        assert isinstance(result, MarcRecord)
+        tags = [next(iter(entry)) for entry in result.fields]
+        assert "245" in tags
+        assert "020" in tags
+        assert "024" in tags
+        title = next(entry for entry in result.fields if "245" in entry)["245"]
+        assert isinstance(title, MarcField)
+        assert title.subfields == [
+            {"a": "Machine Learning Approaches for Software Defect Prediction"},
+            {"c": "Smith, John ; Johnson, Emily"},
+        ]
+
+    async def test_convert_with_empty_metadata_returns_placeholder_record(self):
+        """The /convert endpoint should return placeholder 245/264 fields for
+        empty metadata."""
+        result = await convert(PublicationMetadata())
+        assert isinstance(result, MarcRecord)
+        tags = [next(iter(entry)) for entry in result.fields]
+        assert tags == ["245", "264"]
+        title = result.fields[0]["245"]
+        assert isinstance(title, MarcField)
+        assert title.subfields == [{"a": "[Title not identified]"}]
+        publisher = result.fields[1]["264"]
+        assert isinstance(publisher, MarcField)
+        assert publisher.subfields == [
+            {"a": "[Place of publication not identified] :"},
+            {"b": "[publisher not identified],"},
+            {"c": "[date of publication not identified]"},
+        ]
 
     async def test_extract_returns_example_metadata(self):
         """The /projects/{project_id}/extract endpoint should return example
@@ -159,16 +196,69 @@ class TestAPIRoutes:
         assert exc_info.value.status_code == 400
         assert "Invalid pages" in exc_info.value.detail
 
-    def test_extract_invalid_pages_returns_400_over_http(self, client):
-        """Invalid pages over HTTP must reach the parser's 400, not 422."""
+    def test_extract_invalid_pages_returns_422_over_http(self, client):
+        """Pages values that violate the schema pattern are rejected with a 422."""
         response = client.post(
             "/v0/projects/dummy/extract",
             files={"files": ("empty.pdf", b"", "application/pdf")},
             data={"pages": "1,a"},
         )
 
+        assert response.status_code == 422
+
+    @pytest.mark.parametrize("value", ["None", "null", "none"])
+    def test_extract_none_like_pages_returns_422_over_http(self, client, value):
+        """Sentinel-like strings are not blank and do not match the pattern."""
+        response = client.post(
+            "/v0/projects/dummy/extract",
+            files={"files": ("empty.pdf", b"", "application/pdf")},
+            data={"pages": value},
+        )
+
+        assert response.status_code == 422
+
+    @pytest.mark.parametrize(
+        "value", ["\u001c", "\u001d", "\u001e", "\u001f"], ids=["FS", "GS", "RS", "US"]
+    )
+    def test_extract_c0_control_pages_returns_422_over_http(self, client, value):
+        """C0 control characters are not whitespace per the published pattern,
+        so Pydantic's Rust regex engine must reject them with a 422 rather
+        than treating them as blank input."""
+        response = client.post(
+            "/v0/projects/dummy/extract",
+            files={"files": ("empty.pdf", b"", "application/pdf")},
+            data={"pages": value},
+        )
+
+        assert response.status_code == 422
+
+    @pytest.mark.parametrize(
+        "value",
+        ["\u0661", "\u0967", "\uff11"],
+        ids=["arabic", "devanagari", "fullwidth"],
+    )
+    def test_extract_unicode_digit_pages_returns_422_over_http(self, client, value):
+        """Unicode digits are not ASCII digits, so the published pattern
+        rejects them with a 422 even though Python's int() would parse them."""
+        response = client.post(
+            "/v0/projects/dummy/extract",
+            files={"files": ("empty.pdf", b"", "application/pdf")},
+            data={"pages": value},
+        )
+
+        assert response.status_code == 422
+
+    def test_extract_page_zero_returns_400_over_http(self, client):
+        """Page 0 matches the pattern, so it reaches the parser's 400."""
+        response = client.post(
+            "/v0/projects/dummy/extract",
+            files={"files": ("empty.pdf", b"", "application/pdf")},
+            data={"pages": "0"},
+        )
+
         assert response.status_code == 400
         assert "Invalid pages" in response.json()["detail"]
+        assert "Page 0" in response.json()["detail"]
 
     async def test_extract_page_zero_returns_400(self):
         """Page 0 is rejected with a 400, not an empty successful result."""
@@ -181,6 +271,39 @@ class TestAPIRoutes:
         assert exc_info.value.status_code == 400
         assert "Invalid pages" in exc_info.value.detail
         assert "Page 0" in exc_info.value.detail
+
+    async def test_extract_none_string_returns_400(self):
+        """The literal string 'None' is not a pages sentinel and is rejected."""
+        registry = MagicMock(spec=ProjectRegistry)
+        registry.get_backend.return_value = MagicMock()
+
+        with pytest.raises(HTTPException) as exc_info:
+            await extract(project_id="dummy", files=[], registry=registry, pages="None")
+
+        assert exc_info.value.status_code == 400
+        assert "Invalid pages" in exc_info.value.detail
+
+    async def test_extract_null_string_returns_400(self):
+        """The literal string 'null' is not a pages sentinel and is rejected."""
+        registry = MagicMock(spec=ProjectRegistry)
+        registry.get_backend.return_value = MagicMock()
+
+        with pytest.raises(HTTPException) as exc_info:
+            await extract(project_id="dummy", files=[], registry=registry, pages="null")
+
+        assert exc_info.value.status_code == 400
+        assert "Invalid pages" in exc_info.value.detail
+
+    async def test_extract_blank_pages_passes_none(self):
+        """A blank pages field selects the project-configured pages (None)."""
+        registry = MagicMock(spec=ProjectRegistry)
+        mock_backend = MagicMock()
+        mock_backend.extract = AsyncMock(return_value=PublicationMetadata())
+        registry.get_backend.return_value = mock_backend
+
+        await extract(project_id="dummy", files=[], registry=registry, pages="   ")
+
+        mock_backend.extract.assert_awaited_once_with([], pages=None)
 
     async def test_extract_url_returns_example_metadata(self, monkeypatch):
         """The /projects/{project_id}/extract-url endpoint should return example
@@ -233,6 +356,44 @@ class TestAPIRoutes:
         assert exc_info.value.status_code == 400
         assert "Invalid pages" in exc_info.value.detail
         assert "Page 0" in exc_info.value.detail
+
+    async def test_extract_url_none_string_returns_400(self):
+        """The literal string 'None' is not a pages sentinel on the URL endpoint."""
+        with pytest.raises(HTTPException) as exc_info:
+            await extract_url(
+                project_id="dummy", registry=MagicMock(), url=DUMMY_URL, pages="None"
+            )
+
+        assert exc_info.value.status_code == 400
+        assert "Invalid pages" in exc_info.value.detail
+
+    async def test_extract_url_null_string_returns_400(self):
+        """The literal string 'null' is not a pages sentinel on the URL endpoint."""
+        with pytest.raises(HTTPException) as exc_info:
+            await extract_url(
+                project_id="dummy", registry=MagicMock(), url=DUMMY_URL, pages="null"
+            )
+
+        assert exc_info.value.status_code == 400
+        assert "Invalid pages" in exc_info.value.detail
+
+    async def test_extract_url_blank_pages_passes_none(self):
+        """A blank pages field selects the project-configured pages (None)."""
+        registry = MagicMock(spec=ProjectRegistry)
+        mock_backend = MagicMock()
+        mock_backend.extract_from_bytes = AsyncMock(return_value=PublicationMetadata())
+        registry.get_backend.return_value = mock_backend
+
+        with patch(
+            "bibra.api.v0.routes.fetch_file", new=AsyncMock(return_value=MOCK_PDF_BYTES)
+        ):
+            await extract_url(
+                project_id="dummy", registry=registry, url=DUMMY_URL, pages="  "
+            )
+
+        mock_backend.extract_from_bytes.assert_awaited_once_with(
+            MOCK_PDF_BYTES, pages=None
+        )
 
     def test_get_registry_returns_existing_registry(self):
         """get_registry should return the registry already on app.state."""

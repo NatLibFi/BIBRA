@@ -4,6 +4,7 @@ const mainApp = Vue.createApp({
       extractPending: false,
       errorMessageExtract: '',
       loadingResults: false,
+      pages: '',
       projects: [],
       results: {},
       selectedProject: '',
@@ -17,7 +18,17 @@ const mainApp = Vue.createApp({
   },
   computed: {
     isUrlSource () { return this.source?.type === 'url' },
-    isFileSource () { return this.source?.type === 'file' }
+    isFileSource () { return this.source?.type === 'file' },
+    selectedProjectPages () {
+      const p = this.projects.find(p => p.id === this.selectedProject)
+      return p ? p.pages : ''
+    }
+  },
+  watch: {
+    // Re-prefill the pages field when the selected project changes
+    selectedProject () {
+      this.pages = this.selectedProjectPages
+    }
   },
   mounted () {
     // Fetch BIBRA version information
@@ -58,6 +69,7 @@ const mainApp = Vue.createApp({
       this.showErrorMessageFileType = false
       this.source = null
       this.url = ''
+      this.pages = this.selectedProjectPages
     },
     copy (value) {
       if (Array.isArray(value)) {
@@ -135,6 +147,9 @@ const mainApp = Vue.createApp({
         formData.append('url', this.source.url)
       } else {
         formData.append('files', this.source.blob)
+      }
+      if (this.pages.trim()) {
+        formData.append('pages', this.pages)
       }
       const endpoint = this.isUrlSource ? 'extract-url' : 'extract'
 
@@ -260,6 +275,12 @@ const mainApp = Vue.createApp({
               :class="{ disabled: !source || loadingResults }"
               :disabled="!source || loadingResults"
             >Submit</button>
+          </div>
+
+          <div id="pages" class="mt-3">
+            <label class="input-label" for="pages-input">Pages to extract</label>
+            <input id="pages-input" class="form-control" type="text" placeholder="1-6,-2,-1" v-model="pages">
+            <div class="form-text">1-based page numbers; negative numbers count from the last page; ranges allowed (e.g. 1-6,-2,-1); at most 8 pages total.</div>
           </div>
         </div>
 

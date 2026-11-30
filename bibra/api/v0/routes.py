@@ -22,7 +22,12 @@ from bibra.net_security import (
     load_url_fetch_policy,
     redact_url,
 )
-from bibra.pages import PAGES_FORM_PATTERN, format_page_spec, parse_page_spec
+from bibra.pages import (
+    PAGES_FORM_PATTERN,
+    PAGES_SPEC_DESCRIPTION,
+    format_page_spec,
+    parse_page_spec,
+)
 from bibra.types import (
     MarcRecord,
     ProjectInfo,
@@ -42,9 +47,7 @@ PagesForm = Annotated[
     Form(
         pattern=PAGES_FORM_PATTERN,
         description=(
-            "Optional comma-separated 1-based page numbers; negative "
-            "counts from the last page; ranges allowed (e.g. "
-            "1-4,-2--1); at most 8 pages. Page 0 is not allowed. "
+            f"Optional {PAGES_SPEC_DESCRIPTION} "
             "Leave empty to use the project-configured pages."
         ),
     ),

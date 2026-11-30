@@ -48,6 +48,14 @@ _SPEC_CORE: str = rf"{_ITEM_CORE}(?:{_WS}*,{_WS}*{_ITEM_CORE})*"
 # not expressible in a pattern and remain enforced at parse time.
 PAGES_FORM_PATTERN: str = rf"^(?:{_WS}*{_SPEC_CORE}{_WS}*|{_WS}*)$"
 
+# Canonical grammar sentence for page specifications, shared by the
+# OpenAPI descriptions that document the pages setting.
+PAGES_SPEC_DESCRIPTION: str = (
+    "Comma-separated 1-based page numbers; negative counts from the last "
+    f"page; ranges allowed (e.g. 1-4,-2--1); page 0 not allowed; at most "
+    f"{MAX_PAGES} pages."
+)
+
 
 def _parse_item(item: str) -> list[int]:
     """Expand one comma-separated item into 1-based page numbers."""

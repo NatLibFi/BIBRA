@@ -27,7 +27,7 @@ const mainApp = Vue.createApp({
   watch: {
     // Re-prefill the pages field when the selected project changes
     selectedProject () {
-      this.pages = this.selectedProjectPages
+      this.applyProjectPages()
     }
   },
   mounted () {
@@ -58,6 +58,9 @@ const mainApp = Vue.createApp({
       })
   },
   methods: {
+    applyProjectPages () {
+      this.pages = this.selectedProjectPages
+    },
     clearInput () {
       // Reset input data
       if (this.isFileSource) URL.revokeObjectURL(this.source.objectUrl)
@@ -69,7 +72,7 @@ const mainApp = Vue.createApp({
       this.showErrorMessageFileType = false
       this.source = null
       this.url = ''
-      this.pages = this.selectedProjectPages
+      this.applyProjectPages()
     },
     copy (value) {
       if (Array.isArray(value)) {

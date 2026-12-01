@@ -10,6 +10,8 @@ import logging
 import os
 from typing import Any
 
+from bibra import __version__
+
 logger = logging.getLogger(__name__)
 
 
@@ -97,3 +99,14 @@ def parse_bool_env(name: str, default: bool) -> bool:
         return False
     logger.debug("Invalid %s=%r; using default %s", name, raw, default)
     return default
+
+
+def get_user_agent() -> str:
+    """Return the BIBRA User-Agent string.
+
+    Uses the ``BIBRA_USER_AGENT`` env var when set to a non-blank value,
+    otherwise the default ``BIBRA/<version>``. Used for both LLM API
+    requests and URL document fetches so BIBRA is identifiable in both.
+    """
+    raw = os.environ.get("BIBRA_USER_AGENT", "").strip()
+    return raw or f"BIBRA/{__version__}"

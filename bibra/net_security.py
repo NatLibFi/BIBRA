@@ -30,7 +30,7 @@ from dataclasses import dataclass
 
 import httpx2
 
-from bibra.env import parse_bool_env, parse_int_env, parse_list_env
+from bibra.env import get_user_agent, parse_bool_env, parse_int_env, parse_list_env
 
 logger = logging.getLogger(__name__)
 
@@ -526,6 +526,7 @@ async def fetch_file(url: str, policy: UrlFetchPolicy) -> bytes:
                     max_redirects=policy.max_redirects,
                     trust_env=False,
                     transport=_build_async_transport(policy, proxy),
+                    headers={"User-Agent": get_user_agent()},
                 ) as client,
                 client.stream("GET", url) as response,
             ):

@@ -84,6 +84,7 @@ class GreyLitLMBackend(BaseBackend[GreyLitLMConfig]):
         model = OpenAIChatModel(
             model_name=self.cfg.model,
             provider=provider,
+            settings={"extra_headers": {"User-Agent": self.global_cfg.user_agent}},
         )
 
         # Create the agent with the model and structured output.

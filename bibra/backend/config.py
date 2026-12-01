@@ -10,6 +10,8 @@ import logging
 import os
 from typing import Any
 
+from bibra.env import get_user_agent
+
 logger = logging.getLogger(__name__)
 
 
@@ -75,6 +77,8 @@ class GlobalLLMConfig:
         LLM_API_KEY: API key for authentication (optional, can be None)
         LLM_EXTRA_HEADERS: JSON object of extra HTTP headers sent with every
             request, e.g. '{"HTTP-Referer": "https://example.com"}' (optional)
+        BIBRA_USER_AGENT: User-Agent header sent with every LLM request
+            (default: 'BIBRA/<version>')
     """
 
     def __init__(
@@ -82,6 +86,7 @@ class GlobalLLMConfig:
         endpoint_url: str | None = None,
         api_key: str | None = None,
         extra_headers: dict[str, str] | None = None,
+        user_agent: str | None = None,
     ):
         """Initialize global LLM configuration.
 
@@ -92,6 +97,8 @@ class GlobalLLMConfig:
             extra_headers: Extra HTTP headers sent with every request. Defaults
             to the LLM_EXTRA_HEADERS env var (JSON object), or None if
             unset/unparseable.
+            user_agent: User-Agent header for LLM requests. Defaults to the
+                BIBRA_USER_AGENT env var, or 'BIBRA/<version>' if unset.
         """
         self.endpoint_url = (
             endpoint_url
@@ -104,3 +111,4 @@ class GlobalLLMConfig:
             if extra_headers is not None
             else parse_extra_headers(os.getenv("LLM_EXTRA_HEADERS", ""))
         )
+        self.user_agent = user_agent if user_agent is not None else get_user_agent()

@@ -10,11 +10,9 @@ import logging
 import os
 from typing import Any
 
-from bibra import __version__
+from bibra.env import get_user_agent
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_USER_AGENT = f"BIBRA/{__version__}"
 
 
 def parse_bool_or_str(v: Any) -> bool:
@@ -113,8 +111,4 @@ class GlobalLLMConfig:
             if extra_headers is not None
             else parse_extra_headers(os.getenv("LLM_EXTRA_HEADERS", ""))
         )
-        self.user_agent = (
-            user_agent
-            if user_agent is not None
-            else os.getenv("BIBRA_USER_AGENT") or DEFAULT_USER_AGENT
-        )
+        self.user_agent = user_agent if user_agent is not None else get_user_agent()

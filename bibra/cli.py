@@ -247,9 +247,13 @@ def extract_url(
     try:
         result = asyncio.run(_run())
     except UrlPolicyError as e:
+        if verbose:
+            traceback.print_exception(e, file=sys.stderr)
         # Policy rejection (blocked destination, bad scheme, size cap, ...).
         raise click.ClickException(f"Extraction failed (policy): {e}") from None
     except httpx2.HTTPError as e:
+        if verbose:
+            traceback.print_exception(e, file=sys.stderr)
         # Network/download failure (DNS, connection, timeout, HTTP status).
         raise click.ClickException(f"Extraction failed (network): {e}") from e
     except Exception as e:

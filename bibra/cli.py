@@ -1,6 +1,8 @@
 """CLI interface for BIBRA."""
 
 import asyncio
+import sys
+import traceback
 
 import click
 import httpx2
@@ -73,6 +75,23 @@ def _get_backend(project_id: str, config: str | None) -> BaseBackend:
         raise click.ClickException(str(e)) from None
 
 
+def _extraction_error_message(exc: BaseException) -> str:
+    """Build a concise error message for a failed extraction.
+
+    The message names the top-level error and, when an exception chain
+    exists, appends the root cause so the underlying failure (e.g. a
+    validation error behind a retry-exhaustion error) is visible without
+    dumping a full traceback.
+    """
+    message = str(exc) or type(exc).__name__
+    cause = exc.__cause__
+    if cause is None and not exc.__suppress_context__:
+        cause = exc.__context__
+    if cause is not None:
+        message += f" (caused by {type(cause).__name__}: {cause})"
+    return f"Extraction failed: {message}"
+
+
 def _emit_json(result: PublicationMetadata, output: str | None) -> None:
     """Write the result as JSON to a file or stdout."""
     json_output = result.model_dump_json(indent=2)
@@ -102,14 +121,30 @@ def _emit_json(result: PublicationMetadata, output: str | None) -> None:
     default=None,
     help="Write JSON output to file instead of stdout",
 )
-def extract(project_id: str, file_path: str, config: str | None, output: str | None):
+@click.option(
+    "--verbose",
+    "-v",
+    is_flag=True,
+    default=False,
+    help="Print the full traceback on extraction failure.",
+)
+def extract(
+    project_id: str,
+    file_path: str,
+    config: str | None,
+    output: str | None,
+    verbose: bool,
+):
     """Extract publication metadata from a PDF or image file."""
     backend = _get_backend(project_id, config)
 
-    # Extraction errors (backend, LLM, validation) are not caught here:
-    # letting the traceback propagate keeps the full cause chain visible,
-    # which is more diagnostic than a single-line error message.
-    result = asyncio.run(backend.extract([file_path]))
+    try:
+        result = asyncio.run(backend.extract([file_path]))
+    except Exception as e:
+        if verbose:
+            traceback.print_exception(e, file=sys.stderr)
+        raise click.ClickException(_extraction_error_message(e)) from e
+
     _emit_json(result, output)
 
 
@@ -157,7 +192,20 @@ def serve(host: str, port: int, reload: bool):
     default=None,
     help="Write JSON output to file instead of stdout",
 )
-def extract_url(project_id: str, url: str, config: str | None, output: str | None):
+@click.option(
+    "--verbose",
+    "-v",
+    is_flag=True,
+    default=False,
+    help="Print the full traceback on extraction failure.",
+)
+def extract_url(
+    project_id: str,
+    url: str,
+    config: str | None,
+    output: str | None,
+    verbose: bool,
+):
     """Extract publication metadata from a PDF file at a URL.
 
     The download is performed with the SSRF-hardened fetch layer
@@ -187,5 +235,9 @@ def extract_url(project_id: str, url: str, config: str | None, output: str | Non
     except httpx2.HTTPError as e:
         # Network/download failure (DNS, connection, timeout, HTTP status).
         raise click.ClickException(f"Extraction failed (network): {e}") from e
+    except Exception as e:
+        if verbose:
+            traceback.print_exception(e, file=sys.stderr)
+        raise click.ClickException(_extraction_error_message(e)) from e
 
     _emit_json(result, output)

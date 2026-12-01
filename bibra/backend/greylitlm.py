@@ -135,8 +135,12 @@ class GreyLitLMBackend(BaseBackend[GreyLitLMConfig]):
         else:
             try:
                 content = extract_content(pdf_path, pages=effective_pages)
-            except Exception:
-                logger.exception("Failed to extract PDF content: %s", pdf_path)
+            except Exception as e:
+                # Recoverable: fall back to an empty-content prompt. Log a
+                # concise one-line warning (full traceback at DEBUG only),
+                # since an unreadable PDF is an expected user error.
+                logger.warning("Failed to extract PDF content: %s: %s", pdf_path, e)
+                logger.debug("PDF content extraction failed", exc_info=True)
                 prompt_text = f"{self._instructions}\n\nFailed to extract PDF content."
             else:
                 if content.get("pages_requested", 0) == 0:

@@ -206,8 +206,12 @@ class NuExtractBackend(BaseBackend[NuExtractConfig]):
                 dpi=self.cfg.dpi,
                 pages=effective_pages,
             )
-        except Exception:
-            logger.exception("Failed to convert PDF to images: %s", pdf_path)
+        except Exception as e:
+            # Recoverable: fall back to an empty result. Log a concise
+            # one-line warning (full traceback at DEBUG only), since an
+            # unreadable PDF is an expected user error.
+            logger.warning("Failed to convert PDF to images: %s: %s", pdf_path, e)
+            logger.debug("PDF to image conversion failed", exc_info=True)
             return PublicationMetadata()
 
         if not image_contents:

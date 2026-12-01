@@ -1,12 +1,12 @@
 """CLI interface for BIBRA."""
 
 import asyncio
-import sys
-import traceback
+import logging
 
 import click
 import httpx2
 import uvicorn
+from click_log import basic_config, simple_verbosity_option
 from dotenv import load_dotenv
 
 from bibra.backend import BaseBackend
@@ -21,6 +21,9 @@ PAGES_HELP = (
     f"{MAX_PAGES} pages. Page 0 is not allowed. Overrides the "
     "project-configured pages."
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 def _pages_option(
@@ -56,9 +59,13 @@ def _make_list_template(column_headings: tuple, *rows: tuple) -> str:
 def cli():
     """BIBRA - Bibliographic metadata extraction tool."""
     load_dotenv()
+    # Route "bibra" package logs to the console with a click-aware
+    # formatter; each subcommand's -v option (eager) sets the level.
+    basic_config("bibra")
 
 
 @cli.command("list-projects")
+@simple_verbosity_option("bibra", "-v", default="WARNING")
 @click.option(
     "--config",
     "-c",
@@ -133,20 +140,13 @@ def _emit_json(result: PublicationMetadata, output: str | None) -> None:
     default=None,
     help="Write JSON output to file instead of stdout",
 )
-@click.option(
-    "--verbose",
-    "-v",
-    is_flag=True,
-    default=False,
-    help="Print the full traceback on extraction failure.",
-)
+@simple_verbosity_option("bibra", "-v", default="WARNING")
 def extract(
     project_id: str,
     file_path: str,
     config: str | None,
     pages: str | None,
     output: str | None,
-    verbose: bool,
 ):
     """Extract publication metadata from a PDF or image file."""
     backend = _get_backend(project_id, config)
@@ -155,8 +155,7 @@ def extract(
     try:
         result = asyncio.run(backend.extract([file_path], pages=selected_pages))
     except Exception as e:
-        if verbose:
-            traceback.print_exception(e, file=sys.stderr)
+        logger.debug("Extraction failed", exc_info=e)
         raise click.ClickException(_extraction_error_message(e)) from e
 
     _emit_json(result, output)
@@ -183,6 +182,7 @@ def extract(
     default=False,
     help="Enable auto-reloading (useful during development).",
 )
+@simple_verbosity_option("bibra", "-v", default="WARNING")
 def serve(host: str, port: int, reload: bool):
     """Serve the BIBRA API server (FastAPI + Web UI) in the foreground."""
     # The app is passed as a string import path so that uvicorn's
@@ -207,20 +207,13 @@ def serve(host: str, port: int, reload: bool):
     default=None,
     help="Write JSON output to file instead of stdout",
 )
-@click.option(
-    "--verbose",
-    "-v",
-    is_flag=True,
-    default=False,
-    help="Print the full traceback on extraction failure.",
-)
+@simple_verbosity_option("bibra", "-v", default="WARNING")
 def extract_url(
     project_id: str,
     url: str,
     config: str | None,
     pages: str | None,
     output: str | None,
-    verbose: bool,
 ):
     """Extract publication metadata from a PDF file at a URL.
 
@@ -247,18 +240,15 @@ def extract_url(
     try:
         result = asyncio.run(_run())
     except UrlPolicyError as e:
-        if verbose:
-            traceback.print_exception(e, file=sys.stderr)
+        logger.debug("Extraction failed (policy)", exc_info=e)
         # Policy rejection (blocked destination, bad scheme, size cap, ...).
         raise click.ClickException(f"Extraction failed (policy): {e}") from None
     except httpx2.HTTPError as e:
-        if verbose:
-            traceback.print_exception(e, file=sys.stderr)
+        logger.debug("Extraction failed (network)", exc_info=e)
         # Network/download failure (DNS, connection, timeout, HTTP status).
         raise click.ClickException(f"Extraction failed (network): {e}") from e
     except Exception as e:
-        if verbose:
-            traceback.print_exception(e, file=sys.stderr)
+        logger.debug("Extraction failed", exc_info=e)
         raise click.ClickException(_extraction_error_message(e)) from e
 
     _emit_json(result, output)

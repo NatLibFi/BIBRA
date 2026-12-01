@@ -270,8 +270,8 @@ class TestExtract:
         assert "Extraction failed: Exceeded maximum output retries (1)" in result.output
         assert "caused by ValueError: alt_title" in result.output
 
-    def test_extract_verbose_prints_traceback(self, tmp_path):
-        """Test that --verbose dumps the full traceback on failure."""
+    def test_extract_debug_prints_traceback(self, tmp_path):
+        """Test that -v DEBUG logs the full traceback on failure."""
         test_file = tmp_path / "test.pdf"
         test_file.write_bytes(b"dummy pdf content")
 
@@ -282,11 +282,31 @@ class TestExtract:
             mock_registry.get_backend.return_value = mock_backend
             mock_backend.extract.side_effect = RuntimeError("PDF corrupted")
 
-            result = self.runner.invoke(extract, ["dummy", str(test_file), "--verbose"])
+            result = self.runner.invoke(
+                cli, ["extract", "dummy", str(test_file), "-v", "DEBUG"]
+            )
 
         assert result.exit_code != 0
         assert "RuntimeError: PDF corrupted" in result.output
         assert "Traceback" in result.output
+
+    def test_extract_default_does_not_print_traceback(self, tmp_path):
+        """Test that without -v DEBUG no traceback is printed on failure."""
+        test_file = tmp_path / "test.pdf"
+        test_file.write_bytes(b"dummy pdf content")
+
+        with patch("bibra.cli.ProjectRegistry") as mock_registry_cls:
+            mock_registry = MagicMock()
+            mock_registry_cls.return_value = mock_registry
+            mock_backend = MagicMock()
+            mock_registry.get_backend.return_value = mock_backend
+            mock_backend.extract.side_effect = RuntimeError("PDF corrupted")
+
+            result = self.runner.invoke(cli, ["extract", "dummy", str(test_file)])
+
+        assert result.exit_code != 0
+        assert "Extraction failed: PDF corrupted" in result.output
+        assert "Traceback" not in result.output
 
     def test_extraction_error_message_plain(self):
         """The message is just the top-level error for an unchained exception."""
@@ -718,8 +738,8 @@ class TestExtractUrl:
         assert "Extraction failed: Exceeded maximum output retries (1)" in result.output
         assert "caused by ValueError: alt_title" in result.output
 
-    def test_extract_url_verbose_prints_traceback(self):
-        """Test that --verbose dumps the full traceback on failure."""
+    def test_extract_url_debug_prints_traceback(self):
+        """Test that -v DEBUG logs the full traceback on failure."""
         from bibra.backend.base import BaseBackend
 
         with (
@@ -741,8 +761,14 @@ class TestExtractUrl:
             mock_registry.get_backend.return_value = mock_backend
 
             result = self.runner.invoke(
-                extract_url,
-                ["dummy", "https://example.com/paper.pdf", "--verbose"],
+                cli,
+                [
+                    "extract-url",
+                    "dummy",
+                    "https://example.com/paper.pdf",
+                    "-v",
+                    "DEBUG",
+                ],
             )
 
         assert result.exit_code != 0

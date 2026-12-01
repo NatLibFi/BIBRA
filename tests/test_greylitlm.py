@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import tempfile
 from datetime import UTC, datetime
@@ -417,6 +418,31 @@ class TestGreyLitLMBackend:
 
             # Should still return a result, using fallback prompt
             assert result is not None
+
+    def test_extract_pdf_failure_logs_no_traceback(self, caplog):
+        """A recoverable PDF parse failure should log a concise warning
+        without dumping a full traceback (which the unconfigured CLI logger
+        would otherwise print to stderr regardless of --verbose)."""
+        with patch("bibra.backend.greylitlm.extract_content") as mock_extract:
+            mock_extract.side_effect = Exception("no objects found")
+
+            metadata = {"language": "en", "title": "Fallback Title"}
+            mock_response = MockModelResponse(
+                parts=[MockTextPart(content=json.dumps(metadata))]
+            )
+            expected = PublicationMetadata.model_validate(metadata)
+            mock_agent = MagicMock()
+            mock_agent.run = async_mock(
+                MockRunResult(response=mock_response, output=expected)
+            )
+            backend = create_backend_with_mock_agent(mock_agent)
+
+            with caplog.at_level(logging.WARNING, logger="bibra.backend.greylitlm"):
+                asyncio.run(backend.extract([TEST_PDF_PATH]))
+
+        # The failure is reported concisely, not as a stack dump.
+        assert any("no objects found" in r.message for r in caplog.records)
+        assert "Traceback" not in caplog.text
 
     def test_extract_uses_first_pdf_only(self):
         """Backend should only process the first PDF when multiple files given."""

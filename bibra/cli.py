@@ -76,20 +76,11 @@ def _get_backend(project_id: str, config: str | None) -> BaseBackend:
 
 
 def _extraction_error_message(exc: BaseException) -> str:
-    """Build a concise error message for a failed extraction.
-
-    The message names the top-level error and, when an exception chain
-    exists, appends the root cause so the underlying failure (e.g. a
-    validation error behind a retry-exhaustion error) is visible without
-    dumping a full traceback.
-    """
-    message = str(exc) or type(exc).__name__
-    cause = exc.__cause__
-    if cause is None and not exc.__suppress_context__:
-        cause = exc.__context__
-    if cause is not None:
-        message += f" (caused by {type(cause).__name__}: {cause})"
-    return f"Extraction failed: {message}"
+    """Format an extraction error, appending the root cause if chained."""
+    cause = exc.__cause__ or exc.__context__
+    if cause is None:
+        return f"Extraction failed: {exc}"
+    return f"Extraction failed: {exc} (caused by {type(cause).__name__}: {cause})"
 
 
 def _emit_json(result: PublicationMetadata, output: str | None) -> None:

@@ -22,8 +22,19 @@ from bibra.net_security import (
     load_url_fetch_policy,
     redact_url,
 )
-from bibra.pages import PAGES_FORM_PATTERN, parse_page_spec
-from bibra.types import MarcRecord, Projects, PublicationMetadata, Version
+from bibra.pages import (
+    PAGES_FORM_PATTERN,
+    PAGES_SPEC_DESCRIPTION,
+    format_page_spec,
+    parse_page_spec,
+)
+from bibra.types import (
+    MarcRecord,
+    ProjectInfo,
+    Projects,
+    PublicationMetadata,
+    Version,
+)
 
 # The pattern and description are published in the OpenAPI schema and
 # enforced by form validation: values that do not match the pattern
@@ -36,9 +47,7 @@ PagesForm = Annotated[
     Form(
         pattern=PAGES_FORM_PATTERN,
         description=(
-            "Optional comma-separated 1-based page numbers; negative "
-            "counts from the last page; ranges allowed (e.g. "
-            "1-4,-2--1); at most 8 pages. Page 0 is not allowed. "
+            f"Optional {PAGES_SPEC_DESCRIPTION} "
             "Leave empty to use the project-configured pages."
         ),
     ),
@@ -131,10 +140,19 @@ async def root():
 async def list_projects(registry: Annotated[ProjectRegistry, Depends(get_registry)]):
     """Return a list of configured projects."""
     try:
-        projects = registry.list_projects()
+        raw_projects = registry.list_projects()
     except ConfigError as e:
         logger.exception("Configuration error")
         raise HTTPException(status_code=500, detail=str(e))
+    projects = [
+        ProjectInfo(
+            id=p["id"],
+            name=p["name"],
+            description=p["description"],
+            pages=format_page_spec(p["pages"]),
+        )
+        for p in raw_projects
+    ]
     return {"projects": projects}
 
 

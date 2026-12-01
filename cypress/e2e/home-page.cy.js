@@ -1,5 +1,17 @@
 /// <reference types="cypress" />
 
+// Decode the raw multipart/form-data body of an intercepted request and
+// return the value of the named form field (null if not present)
+function multipartField (request, name) {
+  const text = new TextDecoder().decode(new Uint8Array(request.body))
+  const marker = `name="${name}"`
+  const markerIdx = text.indexOf(marker)
+  if (markerIdx === -1) return null
+  const start = text.indexOf('\r\n\r\n', markerIdx) + 4
+  const end = text.indexOf('\r\n', start)
+  return text.slice(start, end)
+}
+
 describe('Home Page', () => {
   beforeEach(() => {
     cy.visit('/')
@@ -29,6 +41,55 @@ describe('Home Page', () => {
     cy.get('#select-method option').eq(0).invoke('text').should('contain', 'GreyLitLM project')
     cy.get('#select-method option').eq(1).invoke('text').should('contain', 'NuExtract project')
     cy.get('#select-method option').eq(2).invoke('text').should('contain', 'Dummy project')
+  })
+
+  it('shows the project default pages on load', () => {
+    // All projects in the test config use the default page set
+    cy.get('#pages-input').should('have.value', '1-6,-2,-1')
+  })
+
+  it('updates the pages field when switching project', () => {
+    // The real config has identical defaults for all projects, so stub the
+    // project list to give each project a distinct pages value
+    cy.intercept('GET', '/v0/projects', {
+      projects: [
+        { id: 'alpha', name: 'Alpha project', description: '', pages: '1-3' },
+        { id: 'beta', name: 'Beta project', description: '', pages: '4-6,-2,-1' }
+      ]
+    })
+    cy.visit('/')
+    cy.get('#pages-input').should('have.value', '1-3')
+    cy.get('select').select('Beta project')
+    cy.get('#pages-input').should('have.value', '4-6,-2,-1')
+  })
+
+  it('sends the entered pages value with the extract request', () => {
+    cy.intercept('POST', '/v0/projects/dummy/extract').as('extractRequest')
+    // Select Dummy project
+    cy.get('select').select('Dummy project')
+    // Replace the prefilled default with a custom value
+    cy.get('#pages-input').clear().type('1-3')
+    // Upload pdf file and submit
+    cy.get('input[type=file]').selectFile('cypress/fixtures/test-document.pdf', {force: true})
+    cy.get('.btn-submit').click()
+    // Check that the entered value is sent as a form field
+    cy.wait('@extractRequest').then((interception) => {
+      expect(multipartField(interception.request, 'pages')).to.eq('1-3')
+    })
+  })
+
+  it('does not send a pages form field when the field is empty', () => {
+    cy.intercept('POST', '/v0/projects/dummy/extract').as('extractRequest')
+    // Select Dummy project and clear the prefilled default
+    cy.get('select').select('Dummy project')
+    cy.get('#pages-input').clear()
+    // Upload pdf file and submit
+    cy.get('input[type=file]').selectFile('cypress/fixtures/test-document.pdf', {force: true})
+    cy.get('.btn-submit').click()
+    // Check that no pages form field is sent
+    cy.wait('@extractRequest').then((interception) => {
+      expect(multipartField(interception.request, 'pages')).to.be.null
+    })
   })
 
   it('shows file preview', () => {

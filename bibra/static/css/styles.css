@@ -190,6 +190,10 @@ a {
   color: var(--muted-color) !important;
 }
 
+#pages-input {
+ border: 1px solid var(--secondary-medium-color);
+}
+
 #results p {
   font-size: 0.9rem;
 }

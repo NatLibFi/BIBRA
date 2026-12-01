@@ -5,6 +5,7 @@ with support for environment variable interpolation.
 """
 
 import importlib
+import logging
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -15,6 +16,9 @@ from pydantic import ValidationError
 
 from bibra.backend import BaseBackend
 from bibra.env import interpolate_dict_values, interpolate_env_vars
+from bibra.pages import DEFAULT_PAGES, normalize_pages
+
+logger = logging.getLogger(__name__)
 
 
 class ConfigError(Exception):
@@ -263,11 +267,34 @@ class ProjectRegistry:
             ) from e
         return backend_class(**kwargs)
 
+    def _project_pages(self, project: ProjectConfig) -> list[int]:
+        """Return the project's configured pages, falling back to the default.
+
+        The pages setting is validated with the same PagesList schema the
+        backends use, so the page-0 rule, the non-empty rule, and the
+        MAX_PAGES cap apply identically. An invalid value is logged and
+        ``DEFAULT_PAGES`` is returned so listing stays available; the
+        backend will still reject the project at extract time with a clear
+        config error.
+        """
+        raw = project.extra.get("pages")
+        pages = normalize_pages(raw)
+        if pages is not None:
+            return pages
+        if raw is not None:
+            logger.warning(
+                "Invalid pages setting for project '%s': %r; using default pages",
+                project.id,
+                raw,
+            )
+        return list(DEFAULT_PAGES)
+
     def list_projects(self) -> list[dict[str, Any]]:
         """List all configured projects.
 
         Returns:
-            List of project info dictionaries.
+            List of project info dictionaries, each carrying the
+            project's configured pages as a list of 1-based page numbers.
         """
         if not self._projects:
             self.load()
@@ -277,6 +304,7 @@ class ProjectRegistry:
                 "id": project.id,
                 "name": project.name,
                 "description": f"Project using {project.backend} backend",
+                "pages": self._project_pages(project),
             }
             for project in self._projects.values()
         ]

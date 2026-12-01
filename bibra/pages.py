@@ -10,7 +10,7 @@ may be written as a comma-separated list (e.g. ``1,2,3,-1``) or with
 import re
 from typing import Annotated, Any
 
-from pydantic import Field
+from pydantic import Field, TypeAdapter, ValidationError
 from pydantic.functional_validators import AfterValidator, BeforeValidator
 
 # Default pages: first six + last two, matching the previous hardcoded
@@ -47,6 +47,14 @@ _SPEC_CORE: str = rf"{_ITEM_CORE}(?:{_WS}*,{_WS}*{_ITEM_CORE})*"
 # project-configured pages). The page-count cap and the no-zero rule are
 # not expressible in a pattern and remain enforced at parse time.
 PAGES_FORM_PATTERN: str = rf"^(?:{_WS}*{_SPEC_CORE}{_WS}*|{_WS}*)$"
+
+# Canonical grammar sentence for page specifications, shared by the
+# OpenAPI descriptions that document the pages setting.
+PAGES_SPEC_DESCRIPTION: str = (
+    "Comma-separated 1-based page numbers; negative counts from the last "
+    f"page; ranges allowed (e.g. 1-4,-2--1); page 0 not allowed; at most "
+    f"{MAX_PAGES} pages."
+)
 
 
 def _parse_item(item: str) -> list[int]:
@@ -142,6 +150,32 @@ PagesList = Annotated[
     Field(min_length=1, max_length=MAX_PAGES),
 ]
 
+# Shared adapter for validating pages settings against the PagesList schema
+# outside of models.
+_PAGES_LIST_ADAPTER: TypeAdapter[list[int]] = TypeAdapter(PagesList)
+
+
+def normalize_pages(raw: Any) -> list[int] | None:
+    """Validate a raw pages setting against the PagesList schema.
+
+    Accepts a list of 1-based page numbers or a page specification
+    string and applies the same page-0 rule, non-empty rule, and
+    MAX_PAGES cap as the backends.
+
+    Args:
+        raw: Raw pages value, typically from a project's extra config.
+
+    Returns:
+        The validated page list, or None for unset values, other
+        types, or values that fail validation.
+    """
+    if raw is None or not isinstance(raw, (str, list)):
+        return None
+    try:
+        return _PAGES_LIST_ADAPTER.validate_python(raw)
+    except (ValueError, ValidationError):
+        return None
+
 
 def resolve_page_indices(pages: list[int], n_pages: int) -> list[int]:
     """Convert 1-based page numbers to 0-based indices of a document.
@@ -162,3 +196,44 @@ def resolve_page_indices(pages: list[int], n_pages: int) -> list[int]:
         if 0 <= idx < n_pages:
             indices.add(idx)
     return sorted(indices)
+
+
+def _format_run(run: list[int]) -> str:
+    """Format one consecutive run of 1-based page numbers as a spec item."""
+    if len(run) < 3:
+        return ",".join(str(p) for p in run)
+    return f"{run[0]}-{run[-1]}"
+
+
+def format_page_spec(pages: list[int]) -> str:
+    """Format 1-based page numbers as a compact, human-friendly spec string.
+
+    Runs of at least three consecutive numbers are compressed into a range;
+    shorter runs are listed individually, e.g. ``[1, 2, 3, 4, 5, 6, -2,
+    -1]`` -> ``"1-6,-2,-1"``. Positive pages come first in ascending order,
+    then negative pages in ascending order. Input order and duplicates are
+    normalized away, so the output always parses back to the same set of
+    pages via :func:`parse_page_spec`.
+
+    Args:
+        pages: 1-based page numbers (negative counts from the last page).
+
+    Returns:
+        Comma-separated page specification string.
+
+    Raises:
+        ValueError: If the page list is empty or includes page 0.
+    """
+    if not pages:
+        raise ValueError("Empty page specification")
+    if 0 in pages:
+        raise ValueError("Page 0 is not a valid page number in the list")
+    ordered = sorted(p for p in set(pages) if p > 0)
+    ordered += sorted(p for p in set(pages) if p < 0)
+    runs: list[list[int]] = []
+    for p in ordered:
+        if runs and p == runs[-1][-1] + 1:
+            runs[-1].append(p)
+        else:
+            runs.append([p])
+    return ",".join(_format_run(run) for run in runs)

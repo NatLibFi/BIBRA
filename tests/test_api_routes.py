@@ -1,5 +1,6 @@
 """Tests for API routes."""
 
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
@@ -116,8 +117,59 @@ class TestAPIRoutes:
         result = await list_projects(registry=registry)
         assert "projects" in result
         # Should have the default project from tests/projects.toml
-        project_ids = [p["id"] for p in result["projects"]]
+        project_ids = [p.id for p in result["projects"]]
         assert "dummy" in project_ids
+
+    async def test_list_projects_returns_default_pages_when_unset(self, tmp_path: Path):
+        """Projects without a pages setting report the default pages spec."""
+        config_file = tmp_path / "projects.toml"
+        config_file.write_text('[proj_a]\nname = "Project A"\nbackend = "dummy"\n')
+
+        result = await list_projects(registry=ProjectRegistry(str(config_file)))
+
+        assert result["projects"][0].pages == "1-6,-2,-1"
+
+    async def test_list_projects_formats_configured_pages_list(self, tmp_path: Path):
+        """A configured pages list is formatted as a compact spec string."""
+        config_file = tmp_path / "projects.toml"
+        config_file.write_text(
+            '[proj_a]\nname = "Project A"\nbackend = "dummy"\n'
+            "pages = [1, 2, 3, 4, -1]\n"
+        )
+
+        result = await list_projects(registry=ProjectRegistry(str(config_file)))
+
+        assert result["projects"][0].pages == "1-4,-1"
+
+    async def test_list_projects_formats_pages_from_spec_string(self, tmp_path: Path):
+        """A pages spec string setting is normalized and round-trips to the spec."""
+        config_file = tmp_path / "projects.toml"
+        config_file.write_text(
+            '[proj_a]\nname = "Project A"\nbackend = "dummy"\npages = "2,-3,-2,-1"\n'
+        )
+
+        result = await list_projects(registry=ProjectRegistry(str(config_file)))
+
+        assert result["projects"][0].pages == "2,-3--1"
+
+    async def test_list_projects_falls_back_on_unparseable_pages(self, tmp_path: Path):
+        """Pages values that do not parse fall back to the default pages spec."""
+        config_file = tmp_path / "projects.toml"
+        config_file.write_text(
+            '[proj_a]\nname = "Project A"\nbackend = "dummy"\npages = "bogus"\n'
+        )
+
+        result = await list_projects(registry=ProjectRegistry(str(config_file)))
+
+        assert result["projects"][0].pages == "1-6,-2,-1"
+
+    def test_get_projects_returns_pages_over_http(self, client):
+        """The /v0/projects HTTP response includes the pages spec string."""
+        response = client.get("/v0/projects")
+
+        assert response.status_code == 200
+        projects = {p["id"]: p for p in response.json()["projects"]}
+        assert projects["dummy"]["pages"] == "1-6,-2,-1"
 
     async def test_convert_returns_marc_record(self):
         """The /convert endpoint should return a MarcRecord for metadata."""

@@ -106,11 +106,10 @@ def extract(project_id: str, file_path: str, config: str | None, output: str | N
     """Extract publication metadata from a PDF or image file."""
     backend = _get_backend(project_id, config)
 
-    try:
-        result = asyncio.run(backend.extract([file_path]))
-    except Exception as e:
-        raise click.ClickException(f"Extraction failed: {e}") from e
-
+    # Extraction errors (backend, LLM, validation) are not caught here:
+    # letting the traceback propagate keeps the full cause chain visible,
+    # which is more diagnostic than a single-line error message.
+    result = asyncio.run(backend.extract([file_path]))
     _emit_json(result, output)
 
 
@@ -188,7 +187,5 @@ def extract_url(project_id: str, url: str, config: str | None, output: str | Non
     except httpx2.HTTPError as e:
         # Network/download failure (DNS, connection, timeout, HTTP status).
         raise click.ClickException(f"Extraction failed (network): {e}") from e
-    except Exception as e:
-        raise click.ClickException(f"Extraction failed: {e}") from e
 
     _emit_json(result, output)

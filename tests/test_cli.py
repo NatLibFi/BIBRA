@@ -227,9 +227,9 @@ class TestExtract:
         assert result.exit_code != 0
         assert result.exception
 
-    def test_extract_generic_exception_converted_to_click_exception(self, tmp_path):
-        """Test that a generic Exception during extraction is wrapped in
-        ClickException with 'Extraction failed:' prefix."""
+    def test_extract_generic_exception_propagates(self, tmp_path):
+        """Test that an Exception during extraction is not swallowed, so the
+        full traceback (with cause chain) is left to the default handler."""
         test_file = tmp_path / "test.pdf"
         test_file.write_bytes(b"dummy pdf content")
 
@@ -242,7 +242,35 @@ class TestExtract:
 
             result = self.runner.invoke(extract, ["dummy", str(test_file)])
             assert result.exit_code != 0
-            assert "Extraction failed: PDF corrupted" in result.output
+            assert isinstance(result.exception, RuntimeError)
+            assert "PDF corrupted" in str(result.exception)
+
+    def test_extract_propagates_root_cause_chain(self, tmp_path):
+        """Test that the cause chain of a chained exception survives so the
+        default exception handler can print the root cause."""
+        test_file = tmp_path / "test.pdf"
+        test_file.write_bytes(b"dummy pdf content")
+
+        def _raise_chained(*args, **kwargs):
+            try:
+                raise ValueError("alt_title: Input should be a valid string")
+            except ValueError as exc:
+                raise RuntimeError("Exceeded maximum output retries (1)") from exc
+
+        with patch("bibra.cli.ProjectRegistry") as mock_registry_cls:
+            mock_registry = MagicMock()
+            mock_registry_cls.return_value = mock_registry
+            mock_backend = MagicMock()
+            mock_registry.get_backend.return_value = mock_backend
+            mock_backend.extract.side_effect = _raise_chained
+
+            result = self.runner.invoke(extract, ["dummy", str(test_file)])
+
+        assert result.exit_code != 0
+        assert isinstance(result.exception, RuntimeError)
+        assert result.exception.__cause__ is not None
+        assert isinstance(result.exception.__cause__, ValueError)
+        assert "alt_title" in str(result.exception.__cause__)
 
     def test_extract_config_error_converted_to_click_exception(self, tmp_path):
         """Test that ConfigError in extract is converted to ClickException."""
@@ -494,9 +522,9 @@ class TestExtractUrl:
         assert result.exit_code != 0
         assert "Extraction failed (network):" in result.output
 
-    def test_extract_url_generic_exception_converted_to_click_exception(self):
-        """Test that a generic Exception during extraction is wrapped in
-        ClickException with the 'Extraction failed:' prefix."""
+    def test_extract_url_generic_exception_propagates(self):
+        """Test that an Exception during extraction is not swallowed, so the
+        full traceback (with cause chain) is left to the default handler."""
         from bibra.backend.base import BaseBackend
 
         with (
@@ -522,7 +550,47 @@ class TestExtractUrl:
             )
 
         assert result.exit_code != 0
-        assert "Extraction failed: PDF corrupted" in result.output
+        assert isinstance(result.exception, RuntimeError)
+        assert "PDF corrupted" in str(result.exception)
+
+    def test_extract_url_propagates_root_cause_chain(self):
+        """Test that the cause chain of a chained exception survives so the
+        default exception handler can print the root cause."""
+        from bibra.backend.base import BaseBackend
+
+        def _raise_chained():
+            try:
+                raise ValueError("alt_title: Input should be a valid string")
+            except ValueError as exc:
+                raise RuntimeError("Exceeded maximum output retries (1)") from exc
+
+        with (
+            patch("bibra.cli.ProjectRegistry") as mock_registry_cls,
+            patch("bibra.cli.fetch_file", new=AsyncMock(return_value=MOCK_PDF_BYTES)),
+            patch("bibra.backend.base.os.unlink"),
+        ):
+            mock_registry = MagicMock()
+            mock_registry_cls.return_value = mock_registry
+            mock_backend = MagicMock()
+
+            async def _extract(*args, **kwargs):
+                _raise_chained()
+
+            mock_backend.extract.side_effect = _extract
+            mock_backend.extract_from_bytes = BaseBackend.extract_from_bytes.__get__(
+                mock_backend, type(mock_backend)
+            )
+            mock_registry.get_backend.return_value = mock_backend
+
+            result = self.runner.invoke(
+                extract_url, ["dummy", "https://example.com/paper.pdf"]
+            )
+
+        assert result.exit_code != 0
+        assert isinstance(result.exception, RuntimeError)
+        assert result.exception.__cause__ is not None
+        assert isinstance(result.exception.__cause__, ValueError)
+        assert "alt_title" in str(result.exception.__cause__)
 
     def test_extract_url_uses_configured_proxy(self):
         """Test that the fetch policy passed to fetch_file carries the proxy."""

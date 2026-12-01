@@ -156,6 +156,7 @@ class NuExtractBackend(BaseBackend[NuExtractConfig]):
         model = OpenAIChatModel(
             model_name=self.cfg.model,
             provider=provider,
+            settings={"extra_headers": {"User-Agent": self.global_cfg.user_agent}},
         )
 
         self.agent = Agent(

@@ -101,7 +101,7 @@ def _get_backend(project_id: str, config: str | None) -> BaseBackend:
 
 
 def _extraction_error_message(exc: BaseException) -> str:
-    """Format an extraction error, appending the root cause if chained."""
+    """Format an extraction error, appending the cause if chained."""
     cause = exc.__cause__ or exc.__context__
     if cause is None:
         return f"Extraction failed: {exc}"

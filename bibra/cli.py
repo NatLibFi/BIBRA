@@ -153,6 +153,7 @@ def extract(
     try:
         result = asyncio.run(backend.extract([file_path], pages=selected_pages))
     except Exception as e:
+        logger.debug("Extraction failed", exc_info=e)
         raise click.ClickException(_extraction_error_message(e)) from e
 
     _emit_json(result, output)

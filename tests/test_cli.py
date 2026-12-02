@@ -461,7 +461,11 @@ class TestServe:
             assert result.exit_code == 0
             assert not result.exception
             mock_uvicorn_run.assert_called_once_with(
-                "bibra.main:app", host="127.0.0.1", port=8000, reload=False
+                "bibra.main:app",
+                host="127.0.0.1",
+                port=8000,
+                reload=False,
+                log_level="info",
             )
 
     def test_serve_with_options(self):
@@ -473,7 +477,11 @@ class TestServe:
             assert result.exit_code == 0
             assert not result.exception
             mock_uvicorn_run.assert_called_once_with(
-                "bibra.main:app", host="0.0.0.0", port=24272, reload=True
+                "bibra.main:app",
+                host="0.0.0.0",
+                port=24272,
+                reload=True,
+                log_level="info",
             )
 
     def test_serve_with_short_port_option(self):
@@ -483,7 +491,25 @@ class TestServe:
             assert result.exit_code == 0
             assert not result.exception
             mock_uvicorn_run.assert_called_once_with(
-                "bibra.main:app", host="127.0.0.1", port=9999, reload=False
+                "bibra.main:app",
+                host="127.0.0.1",
+                port=9999,
+                reload=False,
+                log_level="info",
+            )
+
+    def test_serve_passes_verbosity_to_uvicorn(self):
+        """Test that the -v option is forwarded to uvicorn as log_level."""
+        with patch("bibra.cli.uvicorn.run") as mock_uvicorn_run:
+            result = self.runner.invoke(serve, ["-v", "ERROR"])
+            assert result.exit_code == 0
+            assert not result.exception
+            mock_uvicorn_run.assert_called_once_with(
+                "bibra.main:app",
+                host="127.0.0.1",
+                port=8000,
+                reload=False,
+                log_level="error",
             )
 
 

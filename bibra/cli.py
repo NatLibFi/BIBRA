@@ -185,7 +185,8 @@ def serve(host: str, port: int, reload: bool):
     """Serve the BIBRA API server (FastAPI + Web UI) in the foreground."""
     # The app is passed as a string import path so that uvicorn's
     # auto-reloader can import it in a separate worker process.
-    uvicorn.run("bibra.main:app", host=host, port=port, reload=reload)
+    level = logging.getLevelName(logging.getLogger().level).lower()
+    uvicorn.run("bibra.main:app", host=host, port=port, reload=reload, log_level=level)
 
 
 @cli.command("extract-url")

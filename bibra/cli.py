@@ -4,9 +4,9 @@ import asyncio
 import logging
 
 import click
+import click_log
 import httpx2
 import uvicorn
-import click_log
 from dotenv import load_dotenv
 
 from bibra.backend import BaseBackend

@@ -179,6 +179,40 @@ describe('Home Page', () => {
     cy.get('.btn-clear').should('not.exist')
   })
 
+  it('converts results to MARC and displays the fields', () => {
+    // Select Dummy project, upload pdf and submit
+    cy.get('select').select('Dummy project')
+    cy.get('input[type=file]').selectFile('cypress/fixtures/test-document.pdf', {force: true})
+    cy.get('.btn-submit').click()
+    // Check that the raw data tab is shown first
+    cy.get('#results table').should('be.visible')
+    cy.get('#tab-marc tbody tr').should('have.length', 0)
+    // Click the MARC tab to trigger conversion
+    cy.get('#marc').click()
+    // Check that a row is rendered for each MARC field
+    cy.get('#tab-marc table').should('be.visible')
+    cy.get('#tab-marc tbody tr').should('have.length', 9)
+    // Check that tags and indicators are rendered correctly
+    cy.get('#tab-marc tbody tr').eq(3).find('td').eq(0).invoke('text').should('contain', '24500')
+    // Check that subfields are rendered correctly
+    cy.get('#tab-marc .table-col-value').eq(0)
+      .should('contain', '|a 978-0-123456-78-9 |q electronic resource')
+    cy.get('#tab-marc .table-col-value').eq(1)
+      .should('contain', '|a 10.1234/example.doi.12345')
+    // Stub the clipboard: navigator.clipboard.readText() is flaky in
+    // headless Electron (it can hang and stall the page, which surfaces
+    // as a cy.screenshot() timeout). Asserting the writeText call
+    // instead is deterministic.
+    cy.window().then((win) => {
+      cy.stub(win.navigator.clipboard, 'writeText').resolves()
+    })
+    // Check that the first MARC row is copied correctly
+    cy.get('#tab-marc .btn-copy').eq(0).click()
+    cy.window()
+      .its('navigator.clipboard.writeText')
+      .should('have.been.calledWith', '$$a978-0-123456-78-9$$qelectronic resource')
+  })
+
   it('shows correct error messages', () => {
     // Upload non-pdf file
     cy.get('input[type=file]').selectFile('cypress/fixtures/test-document.txt', {force: true})
@@ -201,5 +235,20 @@ describe('Home Page', () => {
     // Check that correct error message is displayed
     cy.get('.error-message').should('have.length', 1)
     cy.get('.error-message').eq(0).invoke('text').should('contain', 'Metadata extraction failed.')
+  })
+
+  it('shows the MARC error message when conversion fails', () => {
+    // Stub the conversion endpoint to return a 500 error, simulating a MARC service failure
+    cy.intercept('POST', '/v0/convert', { statusCode: 500, body: { detail: 'MARC service is unavailable' } })
+    /// Select Dummy project, upload pdf and submit
+    cy.get('select').select('Dummy project')
+    cy.get('input[type=file]').selectFile('cypress/fixtures/test-document.pdf', {force: true})
+    cy.get('.btn-submit').click()
+    // Switch to the MARC tab
+    cy.get('#marc').click()
+    // Assert the error message from the API response is displayed
+    cy.get('#tab-marc .error-message').should('contain', 'MARC service is unavailable')
+    // Assert no results table is rendered when conversion fails
+    cy.get('#tab-marc table').should('not.exist')
   })
 })

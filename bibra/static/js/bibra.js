@@ -3,7 +3,10 @@ const mainApp = Vue.createApp({
     return {
       extractPending: false,
       errorMessageExtract: '',
+      errorMessageMarc: '',
+      loadingMarcResults: false,
       loadingResults: false,
+      marcResults: [],
       pages: '',
       projects: [],
       results: {},
@@ -66,7 +69,10 @@ const mainApp = Vue.createApp({
       if (this.isFileSource) URL.revokeObjectURL(this.source.objectUrl)
       this.extractPending = false
       this.errorMessageExtract = ''
+      this.errorMessageMarc = ''
+      this.loadingMarcResults = false
       this.loadingResults = false
+      this.marcResults = []
       this.results = {}
       this.showResults = false
       this.showErrorMessageFileType = false
@@ -187,6 +193,63 @@ const mainApp = Vue.createApp({
         this.loadingResults = false
         this.extractPending = false
       }
+    },
+    async loadMarcData () {
+      if (this.marcResults.length === 0) {
+        this.loadingMarcResults = true
+        this.errorMessageMarc = ''
+        try {
+          const res = await fetch(`/v0/convert`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(this.results)
+          })
+          const data = await res.json()
+
+          if (!res.ok) {
+            console.error('Failed to convert to MARC:', data.detail)
+            this.errorMessageMarc = data.detail
+            return
+          }
+
+          this.marcResults = data
+        } catch (err) {
+          console.error('Failed to convert to MARC:', err)
+          this.errorMessageMarc = 'MARC conversion failed.'
+        } finally {
+          this.loadingMarcResults = false
+        }
+      }
+    },
+    formatMarcFieldPrefix (field) {
+      const [tag, f] = Object.entries(field)[0]
+      return `${tag}${f.ind1}${f.ind2}`
+    },
+    formatMarcSubfields (field) {
+      const subfields = Object.values(field)[0].subfields
+
+      const result = subfields
+        .map(sf => {
+          const [key, value] = Object.entries(sf)[0]
+          return `|${key} ${value}`
+        })
+        .join(' ')
+      
+      return result
+    },
+    formatMarcCopyValue (field) {
+      const subfields = Object.values(field)[0].subfields
+
+      const result = subfields
+        .map(sf => {
+          const [key, value] = Object.entries(sf)[0]
+          return `$$${key}${value}`
+        })
+        .join('')
+
+      return result
     }
   },
   template: `
@@ -302,38 +365,101 @@ const mainApp = Vue.createApp({
             </template>
           </template>
           <template v-else>
-            <table class="table">
-              <thead>
-                <tr>
-                  <th scope="col" id="table-col-field">Field</th>
-                  <th scope="col">Value</th>
-                  <th scope="col" class="table-col-copy">Copy</th>
-                </tr>
-              </thead>
-              <tbody>
-                <template v-for="(value, key) in results" :key="key">
-                  <tr v-if="value && value.length > 0">
-                    <td>{{ key }}</td>
-                    <td class="table-col-value">
-                      <template v-if="Array.isArray(value)">
-                        <span v-for="(x, i) in value" :key="i">
-                          {{ x }}<br v-if="i < value.length - 1">
-                        </span>
-                      </template>
-                      <template v-else>
-                        {{ value }}
-                      </template>
-                    </td>
-                    <td class="table-col-copy">
-                      <button class="btn-copy btn btn-secondary" @click="copy(value)">
-                        <i class="fa-regular fa-copy" aria-hidden="true"></i>
-                        <span class="visually-hidden">Copy {{ key }}</span>
-                      </button>
-                    </td>
-                  </tr>
+            <ul id="results-tabs" role="tablist" class="nav nav-tabs nav-fill">
+              <li class="nav-item" role="presentation">
+                <button
+                  class="nav-link active"
+                  id="raw-data" 
+                  data-bs-toggle="tab"
+                  data-bs-target="#tab-raw-data"
+                  type="button"
+                  role="tab" 
+                  aria-controls="tab-raw-data"
+                  aria-selected="true"
+                >Raw data</button>
+              </li>
+              <li class="nav-item" role="presentation">
+                <button
+                  class="nav-link"
+                  id="marc"
+                  data-bs-toggle="tab"
+                  data-bs-target="#tab-marc"
+                  type="button"
+                  role="tab"
+                  aria-controls="tab-marc"
+                  aria-selected="true"
+                  @click="loadMarcData()"
+                >MARC</button>
+              </li>
+            </ul>
+            <div class="tab-content">
+              <div id="tab-raw-data" role="tabpanel" aria-labelledby="raw-data" tabindex="0" class="tab-pane active show px-3">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th scope="col" id="table-col-field">Field</th>
+                      <th scope="col">Value</th>
+                      <th scope="col" class="table-col-copy">Copy</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <template v-for="(value, key) in results" :key="key">
+                      <tr v-if="value && value.length > 0">
+                        <td>{{ key }}</td>
+                        <td class="table-col-value">
+                          <template v-if="Array.isArray(value)">
+                            <span v-for="(x, i) in value" :key="i">
+                              {{ x }}<br v-if="i < value.length - 1">
+                            </span>
+                          </template>
+                          <template v-else>
+                            {{ value }}
+                          </template>
+                        </td>
+                        <td class="table-col-copy">
+                          <button class="btn-copy btn btn-secondary" @click="copy(value)">
+                            <i class="fa-regular fa-copy" aria-hidden="true"></i>
+                            <span class="visually-hidden">Copy {{ key }}</span>
+                          </button>
+                        </td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+              <div id="tab-marc" role="tabpanel" aria-labelledby="marc" tabindex="0" class="tab-pane px-3">
+                <template v-if="loadingMarcResults">
+                  <i class="fa-solid fa-spinner fa-spin-pulse mb-2" aria-hidden="true"></i>
+                  <span class="visually-hidden">Loading MARC results</span>
                 </template>
-              </tbody>
-            </table>
+                <div v-else-if="errorMessageMarc" class="error-message p-2" role="alert">
+                  {{ errorMessageMarc }}
+                </div>
+                <table class="table" v-else>
+                  <thead>
+                    <tr>
+                      <th scope="col" id="table-col-field">Field</th>
+                      <th scope="col">Value</th>
+                      <th scope="col" class="table-col-copy">Copy</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <template v-for="(field, i) in marcResults.fields" :key="i">
+                      <tr>
+                        <td>{{ formatMarcFieldPrefix(field) }}</td>
+                        <td class="table-col-value">{{ formatMarcSubfields(field) }}</td>
+                        <td class="table-col-copy">
+                          <button class="btn-copy btn btn-secondary" @click="copy(formatMarcCopyValue(field))">
+                            <i class="fa-regular fa-copy" aria-hidden="true"></i>
+                            <span class="visually-hidden">Copy field {{ Object.entries(field)[0][0] }}</span>
+                          </button>
+                        </td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </template>
         </div>
       </div>

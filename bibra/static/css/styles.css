@@ -173,6 +173,11 @@ a {
   color: var(--alert-color);
 }
 
+#tab-marc:has(.error-message) {
+  padding-top: 1rem;
+  padding-bottom: 1rem;
+}
+
 #select-method {
   flex: 2;
   border: 1px solid var(--secondary-medium-color);
@@ -202,6 +207,20 @@ a {
   margin-top: 0.75rem;
 }
 
+#results-tabs {
+  border: none;
+  background-color: var(--secondary-medium-color);
+}
+
+#results-tabs .nav-link {
+  color: var(--dark-color) !important;
+  transition: none;
+}
+
+#results .tab-content {
+  background-color: var(--white-color);
+}
+
 #results .table {
   border-color: var(--light-color);
 }
@@ -211,11 +230,14 @@ a {
 }
 
 #results th, #results td {
-  background-color: var(--secondary-light-color);
   color: var(--dark-color);
   vertical-align: middle;
   padding-left: 0;
   padding-right: 1rem;
+}
+
+#results tr:last-of-type td {
+  border-bottom: none;
 }
 
 #results .table-col-value {

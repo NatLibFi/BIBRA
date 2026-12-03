@@ -201,15 +201,22 @@ const mainApp = Vue.createApp({
       if (this.marcResults.length === 0) {
         this.loadingMarcResults = true
         this.errorMessageMarc = ''
+        // Track the data this request is based on, so a response that arrives after a new extraction is not applied
+        const requestedResults = this.results
         try {
           const res = await fetch(`/v0/convert`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json'
             },
-            body: JSON.stringify(this.results)
+            body: JSON.stringify(requestedResults)
           })
           const data = await res.json()
+
+          // Do not apply stale data
+          if (this.results !== requestedResults) {
+            return
+          }
 
           if (!res.ok) {
             console.error('Failed to convert to MARC:', data.detail)
@@ -220,7 +227,9 @@ const mainApp = Vue.createApp({
           this.marcResults = data
         } catch (err) {
           console.error('Failed to convert to MARC:', err)
-          this.errorMessageMarc = 'MARC conversion failed.'
+          if (this.results === requestedResults) {
+            this.errorMessageMarc = 'MARC conversion failed.'
+          }
         } finally {
           this.loadingMarcResults = false
         }

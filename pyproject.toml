@@ -5,7 +5,7 @@ description = "Tool for bibliographic metadata extraction"
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [{ name = "National Library of Finland", email = "finto-posti@helsinki.fi" }]
 maintainers = [
     { name = "Osma Suominen", email = "osma.suominen@helsinki.fi" },
@@ -48,6 +48,7 @@ dependencies = [
     "httpx2>=2.16.2",
     "pymarc>=5.4.1",
     "langcodes>=3.5.1",
+    "bibraeval>=0.1.0",
 ]
 
 [project.scripts]

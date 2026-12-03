@@ -149,6 +149,9 @@ const mainApp = Vue.createApp({
       this.errorMessageExtract = ''
       this.loadingResults = true
       this.results = {}
+      this.errorMessageMarc = ''
+      this.loadingMarcResults = false
+      this.marcResults = []
       this.showResults = false
 
       const formData = new FormData()
@@ -387,7 +390,7 @@ const mainApp = Vue.createApp({
                   type="button"
                   role="tab"
                   aria-controls="tab-marc"
-                  aria-selected="true"
+                  aria-selected="false"
                   @click="loadMarcData()"
                 >MARC</button>
               </li>

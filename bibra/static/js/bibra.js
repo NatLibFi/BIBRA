@@ -231,7 +231,9 @@ const mainApp = Vue.createApp({
             this.errorMessageMarc = 'MARC conversion failed.'
           }
         } finally {
-          this.loadingMarcResults = false
+          if (this.results === requestedResults) {
+            this.loadingMarcResults = false
+          }
         }
       }
     },

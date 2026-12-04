@@ -1,8 +1,10 @@
 """CLI interface for BIBRA."""
 
 import asyncio
+import logging
 
 import click
+import click_log
 import httpx2
 import uvicorn
 from dotenv import load_dotenv
@@ -19,6 +21,10 @@ PAGES_HELP = (
     f"{MAX_PAGES} pages. Page 0 is not allowed. Overrides the "
     "project-configured pages."
 )
+
+
+logger = logging.getLogger(__name__)
+click_log.basic_config()
 
 
 def _pages_option(
@@ -57,6 +63,7 @@ def cli():
 
 
 @cli.command("list-projects")
+@click_log.simple_verbosity_option(default="WARNING")
 @click.option(
     "--config",
     "-c",
@@ -93,6 +100,14 @@ def _get_backend(project_id: str, config: str | None) -> BaseBackend:
         raise click.ClickException(str(e)) from None
 
 
+def _extraction_error_message(exc: BaseException) -> str:
+    """Format an extraction error, appending the cause if chained."""
+    cause = exc.__cause__ or exc.__context__
+    if cause is None:
+        return f"Extraction failed: {exc}"
+    return f"Extraction failed: {exc} (caused by {type(cause).__name__}: {cause})"
+
+
 def _emit_json(result: PublicationMetadata, output: str | None) -> None:
     """Write the result as JSON to a file or stdout."""
     json_output = result.model_dump_json(indent=2)
@@ -123,6 +138,7 @@ def _emit_json(result: PublicationMetadata, output: str | None) -> None:
     default=None,
     help="Write JSON output to file instead of stdout",
 )
+@click_log.simple_verbosity_option(default="WARNING")
 def extract(
     project_id: str,
     file_path: str,
@@ -137,7 +153,8 @@ def extract(
     try:
         result = asyncio.run(backend.extract([file_path], pages=selected_pages))
     except Exception as e:
-        raise click.ClickException(f"Extraction failed: {e}") from e
+        logger.debug("Extraction failed", exc_info=e)
+        raise click.ClickException(_extraction_error_message(e)) from e
 
     _emit_json(result, output)
 
@@ -163,11 +180,13 @@ def extract(
     default=False,
     help="Enable auto-reloading (useful during development).",
 )
+@click_log.simple_verbosity_option(default="INFO")
 def serve(host: str, port: int, reload: bool):
     """Serve the BIBRA API server (FastAPI + Web UI) in the foreground."""
     # The app is passed as a string import path so that uvicorn's
     # auto-reloader can import it in a separate worker process.
-    uvicorn.run("bibra.main:app", host=host, port=port, reload=reload)
+    level = logging.getLevelName(logging.getLogger().level).lower()
+    uvicorn.run("bibra.main:app", host=host, port=port, reload=reload, log_level=level)
 
 
 @cli.command("extract-url")
@@ -187,6 +206,7 @@ def serve(host: str, port: int, reload: bool):
     default=None,
     help="Write JSON output to file instead of stdout",
 )
+@click_log.simple_verbosity_option(default="WARNING")
 def extract_url(
     project_id: str,
     url: str,
@@ -219,12 +239,15 @@ def extract_url(
     try:
         result = asyncio.run(_run())
     except UrlPolicyError as e:
+        logger.debug("Extraction failed (policy)", exc_info=e)
         # Policy rejection (blocked destination, bad scheme, size cap, ...).
         raise click.ClickException(f"Extraction failed (policy): {e}") from None
     except httpx2.HTTPError as e:
+        logger.debug("Extraction failed (network)", exc_info=e)
         # Network/download failure (DNS, connection, timeout, HTTP status).
         raise click.ClickException(f"Extraction failed (network): {e}") from e
     except Exception as e:
-        raise click.ClickException(f"Extraction failed: {e}") from e
+        logger.debug("Extraction failed", exc_info=e)
+        raise click.ClickException(_extraction_error_message(e)) from e
 
     _emit_json(result, output)

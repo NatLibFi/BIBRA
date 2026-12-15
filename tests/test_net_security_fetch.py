@@ -31,6 +31,7 @@ import httpx2
 import pytest
 
 import bibra.net_security as ns
+from bibra import __version__
 
 PDF_BODY = b"%PDF-1.7\n% fake pdf content\n%%EOF\n"
 METADATA_IP = "169.254.169.254"
@@ -365,6 +366,58 @@ class TestSizeCap:
         )
 
         assert data == PDF_BODY
+
+
+class TestUserAgent:
+    """Document fetches must identify themselves with a BIBRA User-Agent."""
+
+    def test_default_user_agent_sent(self, monkeypatch):
+        """The fetch sends 'BIBRA/<version>' when BIBRA_USER_AGENT is unset."""
+        monkeypatch.delenv("BIBRA_USER_AGENT", raising=False)
+        monkeypatch.setattr(ns, "is_blocked_ip", lambda ip: False)
+
+        seen: dict[str, str] = {}
+
+        class Handler(_Handler):
+            def do_GET(self):
+                seen["ua"] = self.headers.get("User-Agent", "")
+                self._send(PDF_BODY)
+
+        srv, port = _start_server(Handler)
+        try:
+            data = asyncio.run(
+                ns.fetch_file(f"http://127.0.0.1:{port}/x.pdf", _make_policy())
+            )
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        assert data == PDF_BODY
+        assert seen["ua"] == f"BIBRA/{__version__}"
+
+    def test_env_user_agent_sent(self, monkeypatch):
+        """A set BIBRA_USER_AGENT is sent on the document fetch."""
+        monkeypatch.setenv("BIBRA_USER_AGENT", "Custom/1.0")
+        monkeypatch.setattr(ns, "is_blocked_ip", lambda ip: False)
+
+        seen: dict[str, str] = {}
+
+        class Handler(_Handler):
+            def do_GET(self):
+                seen["ua"] = self.headers.get("User-Agent", "")
+                self._send(PDF_BODY)
+
+        srv, port = _start_server(Handler)
+        try:
+            data = asyncio.run(
+                ns.fetch_file(f"http://127.0.0.1:{port}/x.pdf", _make_policy())
+            )
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        assert data == PDF_BODY
+        assert seen["ua"] == "Custom/1.0"
 
 
 class TestTotalDeadline:

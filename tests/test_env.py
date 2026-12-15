@@ -2,7 +2,9 @@
 
 import pytest
 
+from bibra import __version__
 from bibra.env import (
+    get_user_agent,
     interpolate_dict_values,
     interpolate_env_vars,
     parse_bool_env,
@@ -145,3 +147,22 @@ def test_parse_bool_env_malformed_falls_back(
     """Unset, blank, or malformed values fall back to the default."""
     monkeypatch.setenv("BIBRA_TEST_BOOL", raw)
     assert parse_bool_env("BIBRA_TEST_BOOL", default) is expected
+
+
+class TestGetUserAgent:
+    """Tests for get_user_agent."""
+
+    def test_default_is_bibra_version(self, monkeypatch):
+        """Defaults to 'BIBRA/<version>' when the env var is unset."""
+        monkeypatch.delenv("BIBRA_USER_AGENT", raising=False)
+        assert get_user_agent() == f"BIBRA/{__version__}"
+
+    def test_env_var_override(self, monkeypatch):
+        """A set BIBRA_USER_AGENT is used verbatim (stripped)."""
+        monkeypatch.setenv("BIBRA_USER_AGENT", "  Custom/9.9  ")
+        assert get_user_agent() == "Custom/9.9"
+
+    def test_blank_env_var_falls_back(self, monkeypatch):
+        """A blank BIBRA_USER_AGENT falls back to the default."""
+        monkeypatch.setenv("BIBRA_USER_AGENT", "   ")
+        assert get_user_agent() == f"BIBRA/{__version__}"

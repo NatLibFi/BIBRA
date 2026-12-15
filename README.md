@@ -12,8 +12,12 @@ A metadata extraction and verification tool that integrates multiple methods for
 - **Metadata Extraction**: Multiple methods including LLM prompting, fine-tuned models, traditional NLP, and machine learning
 - **Verification & Benchmarking**: Tools for verifying quality against gold standard/ground truth datasets
 - **External Integration**: Authority control and vocabulary reconciliation with external systems
-- **Web UI**: Interactive interface for metadata processing
+- **Web UI**: Interactive interface for document input and metadata output 
 - **REST API**: Backend microservice for integration with cataloging tools and data enrichment processes
+
+---
+
+<img width="990" height="637" alt="image" src="https://github.com/user-attachments/assets/1d17b718-7c31-4172-80b2-f6aac8821e29" />
 
 ## Install via PyPI
 

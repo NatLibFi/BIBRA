@@ -10,7 +10,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import ValidationError
 from pydantic_ai import UnexpectedModelBehavior
+from pydantic_ai.models.openai import OpenAIChatModel
 
+from bibra import __version__
 from bibra.backend.config import GlobalLLMConfig
 from bibra.backend.greylitlm import GreyLitLMBackend, GreyLitLMConfig
 from bibra.pages import DEFAULT_PAGES
@@ -721,3 +723,60 @@ class TestGlobalLLMConfigExtraHeaders:
         monkeypatch.setenv("LLM_EXTRA_HEADERS", '{"X-Title": "from-env"}')
         cfg = GlobalLLMConfig(extra_headers={"X-Title": "explicit"})
         assert cfg.extra_headers == {"X-Title": "explicit"}
+
+
+class TestGlobalLLMConfigUserAgent:
+    """Tests for user_agent handling in GlobalLLMConfig."""
+
+    def test_user_agent_default_is_bibra_version(self, monkeypatch):
+        """user_agent should default to 'BIBRA/<version>' when env var unset."""
+        monkeypatch.delenv("BIBRA_USER_AGENT", raising=False)
+        cfg = GlobalLLMConfig()
+        assert cfg.user_agent == f"BIBRA/{__version__}"
+
+    def test_user_agent_from_env_var(self, monkeypatch):
+        """user_agent should be read from BIBRA_USER_AGENT env var."""
+        monkeypatch.setenv("BIBRA_USER_AGENT", "Custom/1.0")
+        cfg = GlobalLLMConfig()
+        assert cfg.user_agent == "Custom/1.0"
+
+    def test_user_agent_explicit_wins_over_env(self, monkeypatch):
+        """Explicitly provided user_agent should take precedence over env var."""
+        monkeypatch.setenv("BIBRA_USER_AGENT", "from-env")
+        cfg = GlobalLLMConfig(user_agent="explicit")
+        assert cfg.user_agent == "explicit"
+
+
+class TestGreyLitLMBackendUserAgent:
+    """Tests that GreyLitLMBackend wires the User-Agent into model settings."""
+
+    def test_backend_passes_user_agent_to_model_settings(self, monkeypatch):
+        """user_agent should be set in the OpenAIChatModel default settings."""
+        monkeypatch.delenv("BIBRA_USER_AGENT", raising=False)
+        backend = GreyLitLMBackend(
+            global_cfg=GlobalLLMConfig(
+                endpoint_url="http://localhost:8080/v1/",
+                api_key="test-key",
+                user_agent="BIBRA/1.2.3",
+            )
+        )
+        model = backend.agent.model
+        assert isinstance(model, OpenAIChatModel)
+        settings = model.settings
+        assert settings is not None
+        assert settings["extra_headers"] == {"User-Agent": "BIBRA/1.2.3"}
+
+    def test_backend_default_user_agent_in_settings(self, monkeypatch):
+        """Without an explicit user_agent, default 'BIBRA/<version>' is used."""
+        monkeypatch.delenv("BIBRA_USER_AGENT", raising=False)
+        backend = GreyLitLMBackend(
+            global_cfg=GlobalLLMConfig(
+                endpoint_url="http://localhost:8080/v1/",
+                api_key="test-key",
+            )
+        )
+        model = backend.agent.model
+        assert isinstance(model, OpenAIChatModel)
+        settings = model.settings
+        assert settings is not None
+        assert settings["extra_headers"] == {"User-Agent": f"BIBRA/{__version__}"}

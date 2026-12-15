@@ -1,5 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
+from bibra.pages import PAGES_SPEC_DESCRIPTION
+
 
 class Version(BaseModel):
     """Response model for the root endpoint."""
@@ -23,6 +25,16 @@ class ProjectInfo(BaseModel):
         ...,
         description="Short description of the project",
         examples=["Project using dummy backend"],
+    )
+    pages: str = Field(
+        ...,
+        description=(
+            "The project's configured pages as a page specification: "
+            f"{PAGES_SPEC_DESCRIPTION} "
+            "Consecutive runs of at least three pages are compressed "
+            "into a range (e.g. 1-6,-2,-1)."
+        ),
+        examples=["1-6,-2,-1"],
     )
 
 

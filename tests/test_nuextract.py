@@ -10,7 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import ValidationError
 from pydantic_ai import UnexpectedModelBehavior
+from pydantic_ai.models.openai import OpenAIChatModel
 
+from bibra import __version__
 from bibra.backend.config import GlobalLLMConfig
 from bibra.backend.nuextract import (
     NuExtractBackend,
@@ -679,3 +681,38 @@ class TestNuExtractBackendExtraHeaders:
 
         kwargs = NuExtractBackend.build_config(project)
         assert kwargs["global_cfg"].extra_headers == {"X-Title": "BIBRA"}
+
+
+class TestNuExtractBackendUserAgent:
+    """Tests that NuExtractBackend wires the User-Agent into model settings."""
+
+    def test_backend_passes_user_agent_to_model_settings(self, monkeypatch):
+        """user_agent should be set in the OpenAIChatModel default settings."""
+        monkeypatch.delenv("BIBRA_USER_AGENT", raising=False)
+        backend = NuExtractBackend(
+            global_cfg=GlobalLLMConfig(
+                endpoint_url="http://localhost:8080/v1/",
+                api_key="test-key",
+                user_agent="BIBRA/1.2.3",
+            )
+        )
+        model = backend.agent.model
+        assert isinstance(model, OpenAIChatModel)
+        settings = model.settings
+        assert settings is not None
+        assert settings["extra_headers"] == {"User-Agent": "BIBRA/1.2.3"}
+
+    def test_backend_default_user_agent_in_settings(self, monkeypatch):
+        """Without an explicit user_agent, default 'BIBRA/<version>' is used."""
+        monkeypatch.delenv("BIBRA_USER_AGENT", raising=False)
+        backend = NuExtractBackend(
+            global_cfg=GlobalLLMConfig(
+                endpoint_url="http://localhost:8080/v1/",
+                api_key="test-key",
+            )
+        )
+        model = backend.agent.model
+        assert isinstance(model, OpenAIChatModel)
+        settings = model.settings
+        assert settings is not None
+        assert settings["extra_headers"] == {"User-Agent": f"BIBRA/{__version__}"}

@@ -13,6 +13,7 @@ from bibra.pages import (
     MAX_PAGES,
     PAGES_FORM_PATTERN,
     PagesList,
+    format_page_spec,
     parse_page_spec,
     resolve_page_indices,
 )
@@ -251,6 +252,60 @@ class TestPagesSpecPattern:
             assert self._form_pattern.fullmatch(ch), repr(ch)
         for ch in ["\u0085", "\u00a0", "\u2003"]:
             assert not self._form_pattern.fullmatch(ch), repr(ch)
+
+
+class TestFormatPageSpec:
+    """Tests for format_page_spec."""
+
+    def test_default_pages(self):
+        assert format_page_spec(DEFAULT_PAGES) == "1-6,-2,-1"
+
+    def test_single_page(self):
+        assert format_page_spec([3]) == "3"
+
+    def test_two_pages_not_compressed(self):
+        assert format_page_spec([1, 2]) == "1,2"
+
+    def test_three_consecutive_compressed(self):
+        assert format_page_spec([1, 2, 3]) == "1-3"
+
+    def test_negative_run(self):
+        assert format_page_spec([-4, -3, -2]) == "-4--2"
+
+    def test_negative_pair_not_compressed(self):
+        assert format_page_spec([-2, -1]) == "-2,-1"
+
+    def test_mixed_positive_and_negative(self):
+        assert format_page_spec([1, 2, 3, -2, -1]) == "1-3,-2,-1"
+
+    def test_positives_before_negatives(self):
+        assert format_page_spec([-1, 5]) == "5,-1"
+
+    def test_input_order_normalized(self):
+        assert format_page_spec([6, 1, 3, 2, 5, 4]) == "1-6"
+
+    def test_duplicates_dropped(self):
+        assert format_page_spec([1, 1, 2, 3, 3]) == "1-3"
+
+    def test_gap_starts_new_run(self):
+        assert format_page_spec([1, 2, 3, 5, 6]) == "1-3,5,6"
+
+    def test_negative_gap(self):
+        assert format_page_spec([-1, -3, -4]) == "-4,-3,-1"
+
+    def test_empty_raises(self):
+        with pytest.raises(ValueError, match="Empty"):
+            format_page_spec([])
+
+    def test_zero_page_raises(self):
+        """Page 0 is rejected, mirroring parse_page_spec."""
+        with pytest.raises(ValueError, match="Page 0"):
+            format_page_spec([1, 0, 2])
+
+    def test_round_trip(self):
+        """The formatted spec parses back to the same set of pages."""
+        pages = [1, 2, 3, 4, 5, 6, -2, -1]
+        assert sorted(parse_page_spec(format_page_spec(pages))) == sorted(pages)
 
 
 class TestResolvePageIndices:

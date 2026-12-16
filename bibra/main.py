@@ -14,6 +14,7 @@ from bibra.api.v0.routes import router as v0_router
 from bibra.config import ProjectRegistry
 
 logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO)
 
 
 @contextlib.asynccontextmanager

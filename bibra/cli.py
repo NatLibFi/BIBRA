@@ -63,7 +63,7 @@ def cli():
 
 
 @cli.command("list-projects")
-@click_log.simple_verbosity_option(default="WARNING")
+@click_log.simple_verbosity_option()
 @click.option(
     "--config",
     "-c",
@@ -138,7 +138,7 @@ def _emit_json(result: PublicationMetadata, output: str | None) -> None:
     default=None,
     help="Write JSON output to file instead of stdout",
 )
-@click_log.simple_verbosity_option(default="WARNING")
+@click_log.simple_verbosity_option()
 def extract(
     project_id: str,
     file_path: str,
@@ -206,7 +206,7 @@ def serve(host: str, port: int, reload: bool):
     default=None,
     help="Write JSON output to file instead of stdout",
 )
-@click_log.simple_verbosity_option(default="WARNING")
+@click_log.simple_verbosity_option()
 def extract_url(
     project_id: str,
     url: str,

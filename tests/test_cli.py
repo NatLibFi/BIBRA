@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
+from bibra.backend.base import ModelError, PDFExtractionError
 from bibra.cli import (
     _make_list_template,
     cli,
@@ -227,9 +228,26 @@ class TestExtract:
         assert result.exit_code != 0
         assert result.exception
 
-    def test_extract_generic_exception_converted_to_click_exception(self, tmp_path):
-        """Test that a generic Exception during extraction is wrapped in
-        ClickException with 'Extraction failed:' prefix."""
+    @pytest.mark.parametrize(
+        ("side_effect", "expected_text"),
+        [
+            (RuntimeError("PDF corrupted"), "Extraction failed: PDF corrupted"),
+            (
+                PDFExtractionError("Failed to process PDF file: test.pdf: corrupt"),
+                "Extraction failed (PDF):",
+            ),
+            (
+                ModelError("Model call failed: upstream 500"),
+                "Extraction failed (model):",
+            ),
+        ],
+        ids=["generic", "pdf-error", "model-error"],
+    )
+    def test_extract_backend_error_converted_to_click_exception(
+        self, tmp_path, side_effect, expected_text
+    ):
+        """Extraction failures are wrapped in ClickException with the
+        failure-specific prefix."""
         test_file = tmp_path / "test.pdf"
         test_file.write_bytes(b"dummy pdf content")
 
@@ -238,11 +256,11 @@ class TestExtract:
             mock_registry_cls.return_value = mock_registry
             mock_backend = MagicMock()
             mock_registry.get_backend.return_value = mock_backend
-            mock_backend.extract.side_effect = RuntimeError("PDF corrupted")
+            mock_backend.extract = AsyncMock(side_effect=side_effect)
 
             result = self.runner.invoke(extract, ["dummy", str(test_file)])
             assert result.exit_code != 0
-            assert "Extraction failed: PDF corrupted" in result.output
+            assert expected_text in result.output
 
     def test_extract_config_error_converted_to_click_exception(self, tmp_path):
         """Test that ConfigError in extract is converted to ClickException."""
@@ -587,6 +605,47 @@ class TestExtractUrl:
 
         assert result.exit_code != 0
         assert "Extraction failed (network):" in result.output
+
+    @pytest.mark.parametrize(
+        ("side_effect", "expected_prefix"),
+        [
+            (
+                PDFExtractionError("Failed to process PDF file: x.pdf: corrupt"),
+                "Extraction failed (PDF):",
+            ),
+            (
+                ModelError("Model call failed: upstream 500"),
+                "Extraction failed (model):",
+            ),
+        ],
+        ids=["pdf-error", "model-error"],
+    )
+    def test_extract_url_backend_error_converted_to_click_exception(
+        self, side_effect, expected_prefix
+    ):
+        """PDFExtractionError and ModelError get their specific prefixes."""
+        from bibra.backend.base import BaseBackend
+
+        with (
+            patch("bibra.cli.ProjectRegistry") as mock_registry_cls,
+            patch("bibra.cli.fetch_file", new=AsyncMock(return_value=MOCK_PDF_BYTES)),
+            patch("bibra.backend.base.os.unlink"),
+        ):
+            mock_registry = MagicMock()
+            mock_registry_cls.return_value = mock_registry
+            mock_backend = MagicMock()
+            mock_backend.extract.side_effect = side_effect
+            mock_backend.extract_from_bytes = BaseBackend.extract_from_bytes.__get__(
+                mock_backend, type(mock_backend)
+            )
+            mock_registry.get_backend.return_value = mock_backend
+
+            result = self.runner.invoke(
+                extract_url, ["dummy", "https://example.com/paper.pdf"]
+            )
+
+        assert result.exit_code != 0
+        assert expected_prefix in result.output
 
     def test_extract_url_generic_exception_converted_to_click_exception(self):
         """Test that a generic Exception during extraction is wrapped in

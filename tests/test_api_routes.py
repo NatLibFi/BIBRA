@@ -17,7 +17,7 @@ from bibra.api.v0.routes import (
     list_projects,
     router,
 )
-from bibra.backend.base import BaseBackend
+from bibra.backend.base import BaseBackend, ModelError, PDFExtractionError
 from bibra.config import (
     ConfigError,
     ConfigFileNotFoundError,
@@ -509,6 +509,52 @@ class TestAPIRoutes:
         assert exc_info.value.status_code == 404
         assert exc_info.value.detail == "Project 'unknown' not found"
 
+    async def test_extract_pdf_error_returns_400(self):
+        """PDFExtractionError from the backend returns 400 with its detail."""
+        registry = MagicMock(spec=ProjectRegistry)
+        mock_backend = MagicMock()
+        mock_backend.extract = AsyncMock(
+            side_effect=PDFExtractionError("Failed to process PDF file: x.pdf: corrupt")
+        )
+        registry.get_backend.return_value = mock_backend
+
+        with pytest.raises(HTTPException) as exc_info:
+            await extract(project_id="dummy", files=[], registry=registry)
+
+        assert exc_info.value.status_code == 400
+        assert "corrupt" in exc_info.value.detail
+
+    async def test_extract_model_error_returns_502(self):
+        """ModelError from the backend returns 502 with its detail."""
+        registry = MagicMock(spec=ProjectRegistry)
+        mock_backend = MagicMock()
+        mock_backend.extract = AsyncMock(
+            side_effect=ModelError("Model call failed: upstream 500")
+        )
+        registry.get_backend.return_value = mock_backend
+
+        with pytest.raises(HTTPException) as exc_info:
+            await extract(project_id="dummy", files=[], registry=registry)
+
+        assert exc_info.value.status_code == 502
+        assert "upstream 500" in exc_info.value.detail
+
+    async def test_extract_generic_backend_error_returns_500(self):
+        """An unexpected backend exception returns 500 without leaking detail."""
+        registry = MagicMock(spec=ProjectRegistry)
+        mock_backend = MagicMock()
+        mock_backend.extract = AsyncMock(
+            side_effect=RuntimeError("secret internal detail")
+        )
+        registry.get_backend.return_value = mock_backend
+
+        with pytest.raises(HTTPException) as exc_info:
+            await extract(project_id="dummy", files=[], registry=registry)
+
+        assert exc_info.value.status_code == 500
+        assert exc_info.value.detail == "Extraction failed"
+        assert "secret internal detail" not in exc_info.value.detail
+
     async def test_extract_url_uses_configured_proxy(self, monkeypatch):
         """The fetch policy passed to fetch_file carries the configured proxy."""
         _, mock_fetch = await _call_extract_url(
@@ -666,7 +712,7 @@ class TestAPIRoutes:
                 new=AsyncMock(return_value=MOCK_PDF_BYTES),
             ),
             patch("bibra.backend.base.os.unlink") as mock_unlink,
-            pytest.raises(RuntimeError, match="boom"),
+            pytest.raises(HTTPException) as exc_info,
         ):
             await extract_url(
                 project_id="dummy",
@@ -674,4 +720,59 @@ class TestAPIRoutes:
                 url=DUMMY_URL,
             )
 
+        assert exc_info.value.status_code == 500
         mock_unlink.assert_called_once()
+
+    async def test_extract_url_pdf_error_returns_400(self, monkeypatch):
+        """PDFExtractionError from the backend returns 400 on the URL endpoint."""
+        monkeypatch.setenv("BIBRA_URL_PROXY", "direct")
+
+        registry = ProjectRegistry()
+        mock_backend = MagicMock()
+        mock_backend.extract_from_bytes = AsyncMock(
+            side_effect=PDFExtractionError("Failed to process PDF file: x.pdf: corrupt")
+        )
+        registry.get_backend = MagicMock(return_value=mock_backend)
+
+        with (
+            patch(
+                "bibra.api.v0.routes.fetch_file",
+                new=AsyncMock(return_value=MOCK_PDF_BYTES),
+            ),
+            pytest.raises(HTTPException) as exc_info,
+        ):
+            await extract_url(
+                project_id="dummy",
+                registry=registry,
+                url=DUMMY_URL,
+            )
+
+        assert exc_info.value.status_code == 400
+        assert "corrupt" in exc_info.value.detail
+
+    async def test_extract_url_model_error_returns_502(self, monkeypatch):
+        """ModelError from the backend returns 502 on the URL endpoint."""
+        monkeypatch.setenv("BIBRA_URL_PROXY", "direct")
+
+        registry = ProjectRegistry()
+        mock_backend = MagicMock()
+        mock_backend.extract_from_bytes = AsyncMock(
+            side_effect=ModelError("Model call failed: upstream 500")
+        )
+        registry.get_backend = MagicMock(return_value=mock_backend)
+
+        with (
+            patch(
+                "bibra.api.v0.routes.fetch_file",
+                new=AsyncMock(return_value=MOCK_PDF_BYTES),
+            ),
+            pytest.raises(HTTPException) as exc_info,
+        ):
+            await extract_url(
+                project_id="dummy",
+                registry=registry,
+                url=DUMMY_URL,
+            )
+
+        assert exc_info.value.status_code == 502
+        assert "upstream 500" in exc_info.value.detail

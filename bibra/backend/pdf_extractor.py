@@ -15,6 +15,7 @@ import pymupdf4llm
 import regex
 import tiktoken
 
+from bibra.backend.base import PDFExtractionError
 from bibra.pages import resolve_page_indices
 
 logger = logging.getLogger(__name__)
@@ -118,33 +119,45 @@ def extract_content(file_path: str, pages: list[int]) -> dict[str, Any]:
             - "pages": list of dicts with "page" (int) and "text" (str) keys
             - "pages_requested": number of requested pages that existed in
                 the document (0 means the selection was empty)
+
+    Raises:
+        PDFExtractionError: If the file cannot be read or processed as a
+            PDF.
     """
     pdfinfo: dict[str, Any] = {}
     page_content: dict[int, list[str]] = collections.defaultdict(list)
 
-    with pymupdf.open(file_path) as doc:
-        # Extract metadata (skipping unwanted fields)
-        for key in doc.metadata:
-            if key not in PDF_METADATA_SKIP and doc.metadata.get(key):
-                pdfinfo[key] = doc.metadata.get(key)
+    try:
+        with pymupdf.open(file_path) as doc:
+            # Extract metadata (skipping unwanted fields)
+            for key in doc.metadata:
+                if key not in PDF_METADATA_SKIP and doc.metadata.get(key):
+                    pdfinfo[key] = doc.metadata.get(key)
 
-        pages_to_extract = resolve_page_indices(pages, len(doc))
+            pages_to_extract = resolve_page_indices(pages, len(doc))
 
-        if not pages_to_extract:
-            # All requested pages are out of range; return no page text
-            # rather than passing an empty list to pymupdf4llm.
-            return {"pdfinfo": pdfinfo, "pages": [], "pages_requested": 0}
+            if not pages_to_extract:
+                # All requested pages are out of range; return no page text
+                # rather than passing an empty list to pymupdf4llm.
+                return {
+                    "pdfinfo": pdfinfo,
+                    "pages": [],
+                    "pages_requested": 0,
+                }
 
-        # Extract text from selected pages
-        page_texts = pymupdf4llm.to_markdown(
-            doc,
-            pages=pages_to_extract,
-            page_chunks=True,
-            show_progress=False,
-            ignore_images=True,
-            ignore_graphics=True,
-            use_ocr=False,
-        )
+            # Extract text from selected pages
+            page_texts = pymupdf4llm.to_markdown(
+                doc,
+                pages=pages_to_extract,
+                page_chunks=True,
+                show_progress=False,
+                ignore_images=True,
+                ignore_graphics=True,
+                use_ocr=False,
+            )
+    except Exception as e:
+        logger.exception("Failed to process PDF file: %s", file_path)
+        raise PDFExtractionError(f"Failed to process PDF file: {file_path}: {e}") from e
 
     # Score all chunks
     all_chunks: list[dict[str, Any]] = []

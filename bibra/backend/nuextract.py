@@ -6,14 +6,15 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import pymupdf
-from openai import AsyncOpenAI
+from openai import APIError, AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.functional_validators import BeforeValidator
 from pydantic_ai import Agent, BinaryContent
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from bibra.backend.base import BaseBackend
+from bibra.backend.base import BaseBackend, ModelError, PDFExtractionError
 from bibra.backend.config import GlobalLLMConfig, parse_bool_or_str, parse_int_or_str
 from bibra.pages import (
     DEFAULT_PAGES,
@@ -109,17 +110,24 @@ def _pdf_pages_to_binary_content(
 
     Returns:
         List of BinaryContent objects with PNG data.
+
+    Raises:
+        PDFExtractionError: If the file cannot be read or rendered.
     """
     contents: list[BinaryContent] = []
 
-    with pymupdf.open(pdf_path) as doc:
-        valid_indices = resolve_page_indices(pages, len(doc))
+    try:
+        with pymupdf.open(pdf_path) as doc:
+            valid_indices = resolve_page_indices(pages, len(doc))
 
-        for page_idx in valid_indices:
-            pix = doc[page_idx].get_pixmap(dpi=dpi, alpha=False)
-            contents.append(
-                BinaryContent(data=pix.tobytes("png"), media_type="image/png")
-            )
+            for page_idx in valid_indices:
+                pix = doc[page_idx].get_pixmap(dpi=dpi, alpha=False)
+                contents.append(
+                    BinaryContent(data=pix.tobytes("png"), media_type="image/png")
+                )
+    except Exception as e:
+        logger.exception("Failed to render PDF pages: %s", pdf_path)
+        raise PDFExtractionError(f"Failed to render PDF file: {pdf_path}: {e}") from e
 
     return contents
 
@@ -187,6 +195,11 @@ class NuExtractBackend(BaseBackend[NuExtractConfig]):
 
         Returns:
             PublicationMetadata: Extracted metadata.
+
+        Raises:
+            ValueError: If the effective page selection is empty.
+            PDFExtractionError: If the PDF could not be read or rendered.
+            ModelError: If the model endpoint call failed.
         """
         effective_pages = self._effective_pages(pages)
 
@@ -201,15 +214,11 @@ class NuExtractBackend(BaseBackend[NuExtractConfig]):
             logger.warning("No PDF file found in uploaded files")
             return PublicationMetadata()
 
-        try:
-            image_contents = _pdf_pages_to_binary_content(
-                pdf_path,
-                dpi=self.cfg.dpi,
-                pages=effective_pages,
-            )
-        except Exception:
-            logger.exception("Failed to convert PDF to images: %s", pdf_path)
-            return PublicationMetadata()
+        image_contents = _pdf_pages_to_binary_content(
+            pdf_path,
+            dpi=self.cfg.dpi,
+            pages=effective_pages,
+        )
 
         if not image_contents:
             logger.warning("No pages extracted from PDF: %s", pdf_path)
@@ -227,12 +236,16 @@ class NuExtractBackend(BaseBackend[NuExtractConfig]):
             *image_contents,
         ]
 
-        result = await self.agent.run(
-            user_message,
-            model_settings={
-                "extra_body": {
-                    "chat_template_kwargs": chat_template_kwargs,
-                }
-            },
-        )
+        try:
+            result = await self.agent.run(
+                user_message,
+                model_settings={
+                    "extra_body": {
+                        "chat_template_kwargs": chat_template_kwargs,
+                    }
+                },
+            )
+        except (ModelAPIError, APIError) as e:
+            logger.exception("Model call failed for %s", pdf_path)
+            raise ModelError(f"Model call failed: {e}") from e
         return result.output

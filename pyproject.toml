@@ -35,6 +35,7 @@ classifiers = [
 
 dependencies = [
     "click>=8.5.1",
+    "click-log>=0.4.0",
     "fastapi==0.163.1",
     "pydantic>=2.14.3",
     "pydantic-ai-slim[openai]>=2.69.0",

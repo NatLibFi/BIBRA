@@ -12,6 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 from bibra.cli import (
+    _extraction_error_message,
     _make_list_template,
     cli,
     extract,
@@ -228,8 +229,8 @@ class TestExtract:
         assert result.exception
 
     def test_extract_generic_exception_converted_to_click_exception(self, tmp_path):
-        """Test that a generic Exception during extraction is wrapped in
-        ClickException with 'Extraction failed:' prefix."""
+        """Test that a generic Exception during extraction is wrapped in a
+        ClickException with an 'Extraction failed:' prefix."""
         test_file = tmp_path / "test.pdf"
         test_file.write_bytes(b"dummy pdf content")
 
@@ -243,6 +244,88 @@ class TestExtract:
             result = self.runner.invoke(extract, ["dummy", str(test_file)])
             assert result.exit_code != 0
             assert "Extraction failed: PDF corrupted" in result.output
+
+    def test_extract_includes_root_cause_in_message(self, tmp_path):
+        """Test that a chained exception's root cause appears in the error
+        message, without dumping a full traceback."""
+        test_file = tmp_path / "test.pdf"
+        test_file.write_bytes(b"dummy pdf content")
+
+        def _raise_chained(*args, **kwargs):
+            try:
+                raise ValueError("alt_title: Input should be a valid string")
+            except ValueError as exc:
+                raise RuntimeError("Exceeded maximum output retries (1)") from exc
+
+        with patch("bibra.cli.ProjectRegistry") as mock_registry_cls:
+            mock_registry = MagicMock()
+            mock_registry_cls.return_value = mock_registry
+            mock_backend = MagicMock()
+            mock_registry.get_backend.return_value = mock_backend
+            mock_backend.extract.side_effect = _raise_chained
+
+            result = self.runner.invoke(extract, ["dummy", str(test_file)])
+
+        assert result.exit_code != 0
+        assert "Extraction failed: Exceeded maximum output retries (1)" in result.output
+        assert "caused by ValueError: alt_title" in result.output
+
+    def test_extract_debug_prints_traceback(self, tmp_path):
+        """Test that -v DEBUG logs the full traceback on failure."""
+        test_file = tmp_path / "test.pdf"
+        test_file.write_bytes(b"dummy pdf content")
+
+        with patch("bibra.cli.ProjectRegistry") as mock_registry_cls:
+            mock_registry = MagicMock()
+            mock_registry_cls.return_value = mock_registry
+            mock_backend = MagicMock()
+            mock_registry.get_backend.return_value = mock_backend
+            mock_backend.extract.side_effect = RuntimeError("PDF corrupted")
+
+            result = self.runner.invoke(
+                cli, ["extract", "dummy", str(test_file), "-v", "DEBUG"]
+            )
+
+        assert result.exit_code != 0
+        assert "RuntimeError: PDF corrupted" in result.output
+        assert "Traceback" in result.output
+
+    def test_extract_default_does_not_print_traceback(self, tmp_path):
+        """Test that without -v DEBUG no traceback is printed on failure."""
+        test_file = tmp_path / "test.pdf"
+        test_file.write_bytes(b"dummy pdf content")
+
+        with patch("bibra.cli.ProjectRegistry") as mock_registry_cls:
+            mock_registry = MagicMock()
+            mock_registry_cls.return_value = mock_registry
+            mock_backend = MagicMock()
+            mock_registry.get_backend.return_value = mock_backend
+            mock_backend.extract.side_effect = RuntimeError("PDF corrupted")
+
+            result = self.runner.invoke(cli, ["extract", "dummy", str(test_file)])
+
+        assert result.exit_code != 0
+        assert "Extraction failed: PDF corrupted" in result.output
+        assert "Traceback" not in result.output
+
+    def test_extraction_error_message_plain(self):
+        """The message is just the top-level error for an unchained exception."""
+        assert (
+            _extraction_error_message(RuntimeError("PDF corrupted"))
+            == "Extraction failed: PDF corrupted"
+        )
+
+    def test_extraction_error_message_with_cause(self):
+        """The message appends the root cause when a chain exists."""
+        try:
+            raise ValueError("alt_title: Input should be a valid string")
+        except ValueError as exc:
+            chained = RuntimeError("Exceeded maximum output retries (1)")
+            chained.__cause__ = exc
+
+        message = _extraction_error_message(chained)
+        assert "Exceeded maximum output retries (1)" in message
+        assert "caused by ValueError: alt_title" in message
 
     def test_extract_config_error_converted_to_click_exception(self, tmp_path):
         """Test that ConfigError in extract is converted to ClickException."""
@@ -378,7 +461,11 @@ class TestServe:
             assert result.exit_code == 0
             assert not result.exception
             mock_uvicorn_run.assert_called_once_with(
-                "bibra.main:app", host="127.0.0.1", port=8000, reload=False
+                "bibra.main:app",
+                host="127.0.0.1",
+                port=8000,
+                reload=False,
+                log_level="info",
             )
 
     def test_serve_with_options(self):
@@ -390,7 +477,11 @@ class TestServe:
             assert result.exit_code == 0
             assert not result.exception
             mock_uvicorn_run.assert_called_once_with(
-                "bibra.main:app", host="0.0.0.0", port=24272, reload=True
+                "bibra.main:app",
+                host="0.0.0.0",
+                port=24272,
+                reload=True,
+                log_level="info",
             )
 
     def test_serve_with_short_port_option(self):
@@ -400,7 +491,25 @@ class TestServe:
             assert result.exit_code == 0
             assert not result.exception
             mock_uvicorn_run.assert_called_once_with(
-                "bibra.main:app", host="127.0.0.1", port=9999, reload=False
+                "bibra.main:app",
+                host="127.0.0.1",
+                port=9999,
+                reload=False,
+                log_level="info",
+            )
+
+    def test_serve_passes_verbosity_to_uvicorn(self):
+        """Test that the -v option is forwarded to uvicorn as log_level."""
+        with patch("bibra.cli.uvicorn.run") as mock_uvicorn_run:
+            result = self.runner.invoke(serve, ["-v", "ERROR"])
+            assert result.exit_code == 0
+            assert not result.exception
+            mock_uvicorn_run.assert_called_once_with(
+                "bibra.main:app",
+                host="127.0.0.1",
+                port=8000,
+                reload=False,
+                log_level="error",
             )
 
 
@@ -589,8 +698,8 @@ class TestExtractUrl:
         assert "Extraction failed (network):" in result.output
 
     def test_extract_url_generic_exception_converted_to_click_exception(self):
-        """Test that a generic Exception during extraction is wrapped in
-        ClickException with the 'Extraction failed:' prefix."""
+        """Test that a generic Exception during extraction is wrapped in a
+        ClickException with an 'Extraction failed:' prefix."""
         from bibra.backend.base import BaseBackend
 
         with (
@@ -617,6 +726,80 @@ class TestExtractUrl:
 
         assert result.exit_code != 0
         assert "Extraction failed: PDF corrupted" in result.output
+
+    def test_extract_url_includes_root_cause_in_message(self):
+        """Test that a chained exception's root cause appears in the error
+        message, without dumping a full traceback."""
+        from bibra.backend.base import BaseBackend
+
+        def _raise_chained():
+            try:
+                raise ValueError("alt_title: Input should be a valid string")
+            except ValueError as exc:
+                raise RuntimeError("Exceeded maximum output retries (1)") from exc
+
+        with (
+            patch("bibra.cli.ProjectRegistry") as mock_registry_cls,
+            patch("bibra.cli.fetch_file", new=AsyncMock(return_value=MOCK_PDF_BYTES)),
+            patch("bibra.backend.base.os.unlink"),
+        ):
+            mock_registry = MagicMock()
+            mock_registry_cls.return_value = mock_registry
+            mock_backend = MagicMock()
+
+            async def _extract(*args, **kwargs):
+                _raise_chained()
+
+            mock_backend.extract.side_effect = _extract
+            mock_backend.extract_from_bytes = BaseBackend.extract_from_bytes.__get__(
+                mock_backend, type(mock_backend)
+            )
+            mock_registry.get_backend.return_value = mock_backend
+
+            result = self.runner.invoke(
+                extract_url, ["dummy", "https://example.com/paper.pdf"]
+            )
+
+        assert result.exit_code != 0
+        assert "Extraction failed: Exceeded maximum output retries (1)" in result.output
+        assert "caused by ValueError: alt_title" in result.output
+
+    def test_extract_url_debug_prints_traceback(self):
+        """Test that -v DEBUG logs the full traceback on failure."""
+        from bibra.backend.base import BaseBackend
+
+        with (
+            patch("bibra.cli.ProjectRegistry") as mock_registry_cls,
+            patch("bibra.cli.fetch_file", new=AsyncMock(return_value=MOCK_PDF_BYTES)),
+            patch("bibra.backend.base.os.unlink"),
+        ):
+            mock_registry = MagicMock()
+            mock_registry_cls.return_value = mock_registry
+            mock_backend = MagicMock()
+
+            async def _extract(*args, **kwargs):
+                raise RuntimeError("PDF corrupted")
+
+            mock_backend.extract.side_effect = _extract
+            mock_backend.extract_from_bytes = BaseBackend.extract_from_bytes.__get__(
+                mock_backend, type(mock_backend)
+            )
+            mock_registry.get_backend.return_value = mock_backend
+
+            result = self.runner.invoke(
+                cli,
+                [
+                    "extract-url",
+                    "dummy",
+                    "https://example.com/paper.pdf",
+                    "-v",
+                    "DEBUG",
+                ],
+            )
+
+        assert result.exit_code != 0
+        assert "RuntimeError: PDF corrupted" in result.output
+        assert "Traceback" in result.output
 
     def test_extract_url_uses_configured_proxy(self):
         """Test that the fetch policy passed to fetch_file carries the proxy."""

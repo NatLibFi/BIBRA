@@ -475,7 +475,7 @@ class TestAPIRoutes:
             get_registry(request)
 
     async def test_list_projects_handles_config_error(self):
-        """list_projects should raise HTTPException 500 on ConfigError."""
+        """list_projects raises HTTPException 500 with generic detail on ConfigError."""
         registry = MagicMock(spec=ProjectRegistry)
         registry.list_projects.side_effect = ConfigError("Database unavailable")
 
@@ -483,10 +483,11 @@ class TestAPIRoutes:
             await list_projects(registry=registry)
 
         assert exc_info.value.status_code == 500
-        assert exc_info.value.detail == "Database unavailable"
+        assert exc_info.value.detail == "Configuration error"
+        assert "Database unavailable" not in exc_info.value.detail
 
     async def test_extract_handles_config_error_from_get_backend(self):
-        """extract should raise HTTPException 500 on ConfigError from get_backend."""
+        """extract raises HTTPException 500 with a generic detail on ConfigError."""
         registry = MagicMock(spec=ProjectRegistry)
         registry.get_backend.side_effect = ConfigError("Invalid backend config")
 
@@ -494,7 +495,8 @@ class TestAPIRoutes:
             await extract(project_id="bad_project", files=[], registry=registry)
 
         assert exc_info.value.status_code == 500
-        assert exc_info.value.detail == "Invalid backend config"
+        assert exc_info.value.detail == "Configuration error"
+        assert "Invalid backend config" not in exc_info.value.detail
 
     async def test_extract_handles_project_not_found_error(self):
         """extract should raise HTTPException 404 on ProjectNotFoundError."""
@@ -510,7 +512,7 @@ class TestAPIRoutes:
         assert exc_info.value.detail == "Project 'unknown' not found"
 
     async def test_extract_pdf_error_returns_400(self):
-        """PDFExtractionError from the backend returns 400 with its detail."""
+        """PDFExtractionError from the backend returns 400 without leaking detail."""
         registry = MagicMock(spec=ProjectRegistry)
         mock_backend = MagicMock()
         mock_backend.extract = AsyncMock(
@@ -522,10 +524,12 @@ class TestAPIRoutes:
             await extract(project_id="dummy", files=[], registry=registry)
 
         assert exc_info.value.status_code == 400
-        assert "corrupt" in exc_info.value.detail
+        assert exc_info.value.detail == "Input document could not be processed"
+        assert "corrupt" not in exc_info.value.detail
+        assert "x.pdf" not in exc_info.value.detail
 
     async def test_extract_model_error_returns_502(self):
-        """ModelError from the backend returns 502 with its detail."""
+        """ModelError from the backend returns 502 without leaking detail."""
         registry = MagicMock(spec=ProjectRegistry)
         mock_backend = MagicMock()
         mock_backend.extract = AsyncMock(
@@ -537,7 +541,8 @@ class TestAPIRoutes:
             await extract(project_id="dummy", files=[], registry=registry)
 
         assert exc_info.value.status_code == 502
-        assert "upstream 500" in exc_info.value.detail
+        assert exc_info.value.detail == "Metadata model endpoint failed"
+        assert "upstream 500" not in exc_info.value.detail
 
     async def test_extract_generic_backend_error_returns_500(self):
         """An unexpected backend exception returns 500 without leaking detail."""
@@ -724,7 +729,7 @@ class TestAPIRoutes:
         mock_unlink.assert_called_once()
 
     async def test_extract_url_pdf_error_returns_400(self, monkeypatch):
-        """PDFExtractionError from the backend returns 400 on the URL endpoint."""
+        """PDFExtractionError returns 400 without leaking detail on the URL endpoint."""
         monkeypatch.setenv("BIBRA_URL_PROXY", "direct")
 
         registry = ProjectRegistry()
@@ -748,10 +753,12 @@ class TestAPIRoutes:
             )
 
         assert exc_info.value.status_code == 400
-        assert "corrupt" in exc_info.value.detail
+        assert exc_info.value.detail == "Input document could not be processed"
+        assert "corrupt" not in exc_info.value.detail
+        assert "x.pdf" not in exc_info.value.detail
 
     async def test_extract_url_model_error_returns_502(self, monkeypatch):
-        """ModelError from the backend returns 502 on the URL endpoint."""
+        """ModelError returns 502 without leaking detail on the URL endpoint."""
         monkeypatch.setenv("BIBRA_URL_PROXY", "direct")
 
         registry = ProjectRegistry()
@@ -775,4 +782,5 @@ class TestAPIRoutes:
             )
 
         assert exc_info.value.status_code == 502
-        assert "upstream 500" in exc_info.value.detail
+        assert exc_info.value.detail == "Metadata model endpoint failed"
+        assert "upstream 500" not in exc_info.value.detail

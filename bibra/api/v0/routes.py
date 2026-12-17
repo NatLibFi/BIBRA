@@ -116,9 +116,15 @@ async def _run_backend(
     try:
         return await coro
     except PDFExtractionError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+        logger.exception("PDF extraction failed")
+        raise HTTPException(
+            status_code=400, detail="Input document could not be processed"
+        ) from e
     except ModelError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
+        logger.exception("Model call failed")
+        raise HTTPException(
+            status_code=502, detail="Metadata model endpoint failed"
+        ) from e
     except Exception:
         logger.exception("Extraction failed")
         raise HTTPException(status_code=500, detail="Extraction failed")

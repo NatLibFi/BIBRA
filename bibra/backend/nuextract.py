@@ -9,7 +9,7 @@ import pymupdf
 from openai import APIError, AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.functional_validators import BeforeValidator
-from pydantic_ai import Agent, BinaryContent
+from pydantic_ai import Agent, BinaryContent, UnexpectedModelBehavior
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -199,7 +199,8 @@ class NuExtractBackend(BaseBackend[NuExtractConfig]):
         Raises:
             ValueError: If the effective page selection is empty.
             PDFExtractionError: If the PDF could not be read or rendered.
-            ModelError: If the model endpoint call failed.
+            ModelError: If the model call failed, including unexpected
+                model behavior such as malformed output.
         """
         effective_pages = self._effective_pages(pages)
 
@@ -245,7 +246,7 @@ class NuExtractBackend(BaseBackend[NuExtractConfig]):
                     }
                 },
             )
-        except (ModelAPIError, APIError) as e:
+        except (ModelAPIError, APIError, UnexpectedModelBehavior) as e:
             logger.exception("Model call failed for %s", pdf_path)
             raise ModelError(f"Model call failed: {e}") from e
         return result.output

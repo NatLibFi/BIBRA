@@ -155,9 +155,9 @@ class TestGreyLitLMBackend:
         assert result.p_isbn == []
 
     def test_extract_raises_on_invalid_json(self):
-        """Backend should raise an error when LLM returns invalid JSON."""
+        """Backend should raise ModelError when the model returns invalid JSON."""
         # With structured output (output_type=PublicationMetadata), pydantic_ai
-        # will raise a ValidationError if it cannot parse the response.
+        # will raise UnexpectedModelBehavior if it cannot parse the response.
 
         async def raise_error(*args, **kwargs):
             raise UnexpectedModelBehavior("Failed to parse response")
@@ -168,7 +168,7 @@ class TestGreyLitLMBackend:
 
         with (
             patch("bibra.backend.greylitlm.extract_content") as mock_extract,
-            pytest.raises(UnexpectedModelBehavior),
+            pytest.raises(ModelError, match="Model call failed"),
         ):
             mock_extract.return_value = _sample_content()
             asyncio.run(backend.extract([TEST_PDF_PATH]))

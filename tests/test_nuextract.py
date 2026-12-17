@@ -133,7 +133,7 @@ class TestNuExtractBackend:
         assert result.type_coar == "research report"
 
     def test_extract_raises_on_llm_exception(self):
-        """Backend should raise exception when LLM fails."""
+        """Backend should raise ModelError when the model returns malformed output."""
 
         async def raise_error(*args, **kwargs):
             raise UnexpectedModelBehavior("Failed to parse response")
@@ -147,7 +147,7 @@ class TestNuExtractBackend:
                 "bibra.backend.nuextract._pdf_pages_to_binary_content",
                 return_value=[MagicMock(media_type="image/png", data=b"fake")],
             ),
-            pytest.raises(UnexpectedModelBehavior),
+            pytest.raises(ModelError, match="Model call failed"),
         ):
             asyncio.run(backend.extract([TEST_PDF_PATH]))
 

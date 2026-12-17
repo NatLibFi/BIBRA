@@ -96,9 +96,9 @@ def _resolve_backend(registry: ProjectRegistry, project_id: str) -> "BaseBackend
         return registry.get_backend(project_id)
     except ProjectNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    except ConfigError as e:
+    except ConfigError:
         logger.exception("Configuration error")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Configuration error")
 
 
 async def _run_backend(
@@ -171,9 +171,9 @@ async def list_projects(registry: Annotated[ProjectRegistry, Depends(get_registr
     """Return a list of configured projects."""
     try:
         raw_projects = registry.list_projects()
-    except ConfigError as e:
+    except ConfigError:
         logger.exception("Configuration error")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Configuration error")
     projects = [
         ProjectInfo(
             id=p["id"],
@@ -266,9 +266,10 @@ async def extract(
                 "0 or more than 8 pages, or the downloaded document could "
                 "not be processed. The detail message is specific to the "
                 "rejection (oversized download, unsupported file type, "
-                "URL rejected by policy, invalid pages, or a PDF "
-                "extraction failure). Pages values that do not match the "
-                "schema pattern are rejected with a 422."
+                "URL rejected by policy, or invalid pages); PDF "
+                "extraction failures return a generic message. Pages "
+                "values that do not match the schema pattern are "
+                "rejected with a 422."
             )
         },
         502: {
@@ -310,9 +311,9 @@ async def extract_url(
             (detail is specific to the rejection: oversized download,
             unsupported file type, or generic URL rejection), if the pages
             parameter is invalid, or if the downloaded document could not
-            be processed, 404 if the project is unknown, 502 if the
-            download fails or the model endpoint failed, 503 if URL
-            fetching is disabled (no proxy/direct configured).
+            be processed (generic detail), 404 if the project is unknown,
+            502 if the download fails or the model endpoint failed, 503
+            if URL fetching is disabled (no proxy/direct configured).
     """
     selected_pages = _parse_pages(pages)
     backend = _resolve_backend(registry, project_id)

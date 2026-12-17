@@ -10,9 +10,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import ValidationError
 from pydantic_ai import UnexpectedModelBehavior
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models.openai import OpenAIChatModel
 
 from bibra import __version__
+from bibra.backend.base import ModelError, PDFExtractionError
 from bibra.backend.config import GlobalLLMConfig
 from bibra.backend.greylitlm import GreyLitLMBackend, GreyLitLMConfig
 from bibra.pages import DEFAULT_PAGES
@@ -137,7 +139,9 @@ class TestGreyLitLMBackend:
 
         backend = create_backend_with_mock_agent(mock_agent)
 
-        result = asyncio.run(backend.extract([]))
+        with patch("bibra.backend.greylitlm.extract_content") as mock_extract:
+            mock_extract.return_value = _sample_content()
+            result = asyncio.run(backend.extract([TEST_PDF_PATH]))
 
         assert isinstance(result, PublicationMetadata)
         assert result.language == "fi"
@@ -151,9 +155,9 @@ class TestGreyLitLMBackend:
         assert result.p_isbn == []
 
     def test_extract_raises_on_invalid_json(self):
-        """Backend should raise an error when LLM returns invalid JSON."""
+        """Backend should raise ModelError when the model returns invalid JSON."""
         # With structured output (output_type=PublicationMetadata), pydantic_ai
-        # will raise a ValidationError if it cannot parse the response.
+        # will raise UnexpectedModelBehavior if it cannot parse the response.
 
         async def raise_error(*args, **kwargs):
             raise UnexpectedModelBehavior("Failed to parse response")
@@ -162,8 +166,12 @@ class TestGreyLitLMBackend:
         mock_agent.run = raise_error
         backend = create_backend_with_mock_agent(mock_agent)
 
-        with pytest.raises(UnexpectedModelBehavior):
-            asyncio.run(backend.extract([]))
+        with (
+            patch("bibra.backend.greylitlm.extract_content") as mock_extract,
+            pytest.raises(ModelError, match="Model call failed"),
+        ):
+            mock_extract.return_value = _sample_content()
+            asyncio.run(backend.extract([TEST_PDF_PATH]))
 
     def test_extract_handles_multiple_text_parts(self):
         """Backend should extract content from the first TextPart it finds."""
@@ -187,7 +195,9 @@ class TestGreyLitLMBackend:
 
         backend = create_backend_with_mock_agent(mock_agent)
 
-        result = asyncio.run(backend.extract([]))
+        with patch("bibra.backend.greylitlm.extract_content") as mock_extract:
+            mock_extract.return_value = _sample_content()
+            result = asyncio.run(backend.extract([TEST_PDF_PATH]))
 
         assert result.language == "en"
         assert result.title == "Test Title"
@@ -208,7 +218,9 @@ class TestGreyLitLMBackend:
 
         backend = create_backend_with_mock_agent(mock_agent)
 
-        result = asyncio.run(backend.extract([]))
+        with patch("bibra.backend.greylitlm.extract_content") as mock_extract:
+            mock_extract.return_value = _sample_content()
+            result = asyncio.run(backend.extract([TEST_PDF_PATH]))
 
         assert result.language == "sv"
         assert result.title == "Fallback Test"
@@ -225,7 +237,9 @@ class TestGreyLitLMBackend:
 
         backend = create_backend_with_mock_agent(mock_agent)
 
-        result = asyncio.run(backend.extract([]))
+        with patch("bibra.backend.greylitlm.extract_content") as mock_extract:
+            mock_extract.return_value = _sample_content()
+            result = asyncio.run(backend.extract([TEST_PDF_PATH]))
 
         assert isinstance(result, PublicationMetadata)
         assert result.language is None
@@ -259,7 +273,9 @@ class TestGreyLitLMBackend:
 
         backend = create_backend_with_mock_agent(mock_agent)
 
-        result = asyncio.run(backend.extract([]))
+        with patch("bibra.backend.greylitlm.extract_content") as mock_extract:
+            mock_extract.return_value = _sample_content()
+            result = asyncio.run(backend.extract([TEST_PDF_PATH]))
 
         assert result.language == "de"
         assert result.title == "Titel auf Deutsch"
@@ -397,28 +413,35 @@ class TestGreyLitLMBackend:
         assert '"pdfinfo"' in calls[0]
         assert "Scanned Document" in calls[0]
 
-    def test_extract_handles_pdf_extraction_failure(self):
-        """Backend should handle errors when extract_content fails."""
-        # Mock extract_content to raise an exception
+    def test_extract_raises_on_pdf_extraction_failure(self):
+        """Backend should raise PDFExtractionError without calling the model."""
         with patch("bibra.backend.greylitlm.extract_content") as mock_extract:
-            mock_extract.side_effect = Exception("PDF parsing failed")
-
-            # Mock the agent response
-            metadata = {"language": "en", "title": "Fallback Title"}
-            json_string = json.dumps(metadata)
-            mock_response = MockModelResponse(parts=[MockTextPart(content=json_string)])
-            expected = PublicationMetadata.model_validate(metadata)
-            mock_run_result = MockRunResult(response=mock_response, output=expected)
+            mock_extract.side_effect = PDFExtractionError(
+                "Failed to process PDF file: x.pdf: corrupt"
+            )
 
             mock_agent = MagicMock()
-            mock_agent.run = async_mock(mock_run_result)
-
             backend = create_backend_with_mock_agent(mock_agent)
 
-            result = asyncio.run(backend.extract([TEST_PDF_PATH]))
+            with pytest.raises(PDFExtractionError):
+                asyncio.run(backend.extract([TEST_PDF_PATH]))
 
-            # Should still return a result, using fallback prompt
-            assert result is not None
+            mock_agent.run.assert_not_called()
+
+    def test_extract_raises_on_model_error(self):
+        """Backend should raise ModelError when the model call fails."""
+        with patch("bibra.backend.greylitlm.extract_content") as mock_extract:
+            mock_extract.return_value = _sample_content()
+
+            async def fail_run(*args, **kwargs):
+                raise ModelAPIError("test-model", "upstream 500")
+
+            mock_agent = MagicMock()
+            mock_agent.run = fail_run
+            backend = create_backend_with_mock_agent(mock_agent)
+
+            with pytest.raises(ModelError, match="Model call failed"):
+                asyncio.run(backend.extract([TEST_PDF_PATH]))
 
     def test_extract_uses_first_pdf_only(self):
         """Backend should only process the first PDF when multiple files given."""
@@ -458,7 +481,7 @@ class TestGreyLitLMBackend:
             os.unlink(pdf2_path)
 
     def test_extract_returns_fallback_when_no_pdf(self):
-        """Backend should handle case when no PDF files are provided."""
+        """Backend should return empty metadata when no PDF files are provided."""
         # Create a temp non-PDF file
         with tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as txt:
             txt.write(b"text content")
@@ -467,46 +490,30 @@ class TestGreyLitLMBackend:
         try:
             # Mock extract_content to track if it's called
             with patch("bibra.backend.greylitlm.extract_content") as mock_extract:
-                metadata = {"language": "en", "title": "No PDF Title"}
-                json_string = json.dumps(metadata)
-                mock_response = MockModelResponse(
-                    parts=[MockTextPart(content=json_string)]
-                )
-                expected = PublicationMetadata.model_validate(metadata)
-                mock_run_result = MockRunResult(response=mock_response, output=expected)
-
                 mock_agent = MagicMock()
-                mock_agent.run = async_mock(mock_run_result)
-
                 backend = create_backend_with_mock_agent(mock_agent)
 
                 result = asyncio.run(backend.extract([txt_path]))
 
-                # Should return a result with fallback content
-                assert result is not None
+                # Should return empty metadata without calling the model
+                assert result == PublicationMetadata()
                 # extract_content should NOT be called since no PDF found
                 mock_extract.assert_not_called()
+                mock_agent.run.assert_not_called()
         finally:
             os.unlink(txt_path)
 
-    def test_extract_returns_fallback_when_empty_list(self):
-        """Backend should handle case when an empty file list is provided."""
+    def test_extract_returns_empty_when_empty_list(self):
+        """Backend should return empty metadata for an empty file list."""
         with patch("bibra.backend.greylitlm.extract_content") as mock_extract:
-            metadata = {"language": "en", "title": "Empty List Title"}
-            json_string = json.dumps(metadata)
-            mock_response = MockModelResponse(parts=[MockTextPart(content=json_string)])
-            expected = PublicationMetadata.model_validate(metadata)
-            mock_run_result = MockRunResult(response=mock_response, output=expected)
-
             mock_agent = MagicMock()
-            mock_agent.run = async_mock(mock_run_result)
-
             backend = create_backend_with_mock_agent(mock_agent)
 
             result = asyncio.run(backend.extract([]))
 
-            assert result is not None
+            assert result == PublicationMetadata()
             mock_extract.assert_not_called()
+            mock_agent.run.assert_not_called()
 
 
 class TestGreyLitLMConfigEnvVars:

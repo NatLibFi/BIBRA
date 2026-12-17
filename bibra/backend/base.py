@@ -1,4 +1,4 @@
-"""Abstract base class for all backends."""
+"""Abstract base class and exception types for all backends."""
 
 import logging
 import os
@@ -10,6 +10,18 @@ from bibra.types import PublicationMetadata
 
 T = TypeVar("T")
 logger = logging.getLogger(__name__)
+
+
+class BackendError(Exception):
+    """Base exception for backend processing failures."""
+
+
+class PDFExtractionError(BackendError):
+    """Raised when an input document could not be read or processed."""
+
+
+class ModelError(BackendError):
+    """Raised when the metadata model endpoint failed."""
 
 
 class BaseBackend(ABC, Generic[T]):

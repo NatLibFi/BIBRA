@@ -1,3 +1,8 @@
-from bibra.backend.base import BaseBackend
+from bibra.backend.base import (
+    BackendError,
+    BaseBackend,
+    ModelError,
+    PDFExtractionError,
+)
 
-__all__ = ["BaseBackend"]
+__all__ = ["BackendError", "BaseBackend", "ModelError", "PDFExtractionError"]

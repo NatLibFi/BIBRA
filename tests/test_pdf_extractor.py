@@ -5,6 +5,7 @@ import os
 import pymupdf
 import pytest
 
+from bibra.backend.base import BackendError, PDFExtractionError
 from bibra.backend.pdf_extractor import (
     PDF_METADATA_SKIP,
     TOKEN_BUDGET,
@@ -252,9 +253,23 @@ class TestExtractContent:
             assert key not in result["pdfinfo"]
 
     def test_extract_content_nonexistent_file(self):
-        """extract_content should raise exception for non-existent file."""
-        with pytest.raises(pymupdf.FileNotFoundError):
+        """extract_content should raise PDFExtractionError for non-existent file."""
+        with pytest.raises(PDFExtractionError, match="Failed to process PDF file"):
             extract_content("/nonexistent/file.pdf", pages=DEFAULT_PAGES)
+
+    def test_extract_content_corrupt_file(self, tmp_path):
+        """A file that is not a valid PDF should raise PDFExtractionError."""
+        bad_pdf = tmp_path / "corrupt.pdf"
+        bad_pdf.write_bytes(b"this is definitely not a pdf document")
+        with pytest.raises(PDFExtractionError, match="Failed to process PDF file"):
+            extract_content(str(bad_pdf), pages=DEFAULT_PAGES)
+
+    def test_extract_content_error_is_backend_error(self, tmp_path):
+        """PDFExtractionError should be a BackendError."""
+        bad_pdf = tmp_path / "corrupt.pdf"
+        bad_pdf.write_bytes(b"not a pdf")
+        with pytest.raises(BackendError):
+            extract_content(str(bad_pdf), pages=DEFAULT_PAGES)
 
     def test_extract_content_with_explicit_pages(self):
         """Explicit pages should limit the extracted page numbers."""

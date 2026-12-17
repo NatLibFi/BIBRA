@@ -5,13 +5,14 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from openai import AsyncOpenAI
+from openai import APIError, AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_ai import Agent
+from pydantic_ai import Agent, UnexpectedModelBehavior
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from bibra.backend.base import BaseBackend
+from bibra.backend.base import BaseBackend, ModelError
 from bibra.backend.config import GlobalLLMConfig
 from bibra.backend.pdf_extractor import extract_content
 from bibra.pages import DEFAULT_PAGES, MAX_PAGES, PagesList
@@ -119,6 +120,12 @@ class GreyLitLMBackend(BaseBackend[GreyLitLMConfig]):
 
         Returns:
             PublicationMetadata: Extracted metadata as JSON.
+
+        Raises:
+            ValueError: If the effective page selection is empty.
+            PDFExtractionError: If the PDF could not be read or processed.
+            ModelError: If the model call failed, including unexpected
+                model behavior such as malformed output.
         """
         effective_pages = self._effective_pages(pages)
 
@@ -131,23 +138,22 @@ class GreyLitLMBackend(BaseBackend[GreyLitLMConfig]):
 
         if pdf_path is None:
             logger.warning("No PDF file found in uploaded files")
-            prompt_text = f"{self._instructions}\n\nNo PDF content available."
+            return PublicationMetadata()
 
-        else:
-            try:
-                content = extract_content(pdf_path, pages=effective_pages)
-            except Exception:
-                logger.exception("Failed to extract PDF content: %s", pdf_path)
-                prompt_text = f"{self._instructions}\n\nFailed to extract PDF content."
-            else:
-                if content.get("pages_requested", 0) == 0:
-                    # All requested pages were out of range, so there is no
-                    # document content at all for the model to work with.
-                    logger.warning("No pages could be extracted from PDF: %s", pdf_path)
-                    return PublicationMetadata()
-                content_json = json.dumps(content, ensure_ascii=False, indent=2)
-                prompt_text = f"{self._instructions}\n\n{content_json}"
+        content = extract_content(pdf_path, pages=effective_pages)
 
-        result = await self.agent.run(prompt_text)
+        if content.get("pages_requested", 0) == 0:
+            # All requested pages were out of range, so there is no
+            # document content at all for the model to work with.
+            logger.warning("No pages could be extracted from PDF: %s", pdf_path)
+            return PublicationMetadata()
+        content_json = json.dumps(content, ensure_ascii=False, indent=2)
+        prompt_text = f"{self._instructions}\n\n{content_json}"
+
+        try:
+            result = await self.agent.run(prompt_text)
+        except (ModelAPIError, APIError, UnexpectedModelBehavior) as e:
+            logger.exception("Model call failed for %s", pdf_path)
+            raise ModelError(f"Model call failed: {e}") from e
         logger.debug("Agent returned: %s", result.response)
         return result.output

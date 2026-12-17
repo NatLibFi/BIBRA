@@ -7,7 +7,7 @@ import httpx2
 import uvicorn
 from dotenv import load_dotenv
 
-from bibra.backend import BaseBackend
+from bibra.backend import BaseBackend, ModelError, PDFExtractionError
 from bibra.config import ConfigError, ProjectNotFoundError, ProjectRegistry
 from bibra.net_security import UrlPolicyError, fetch_file, load_url_fetch_policy
 from bibra.pages import MAX_PAGES, parse_page_spec
@@ -130,12 +130,22 @@ def extract(
     pages: str | None,
     output: str | None,
 ):
-    """Extract publication metadata from a PDF or image file."""
+    """Extract publication metadata from a PDF or image file.
+
+    Raises:
+        click.ClickException: On PDF processing failure (with a "(PDF)"
+            suffix), model endpoint failure (with a "(model)" suffix), or
+            any other extraction error.
+    """
     backend = _get_backend(project_id, config)
     selected_pages = _pages_option(pages)
 
     try:
         result = asyncio.run(backend.extract([file_path], pages=selected_pages))
+    except PDFExtractionError as e:
+        raise click.ClickException(f"Extraction failed (PDF): {e}") from e
+    except ModelError as e:
+        raise click.ClickException(f"Extraction failed (model): {e}") from e
     except Exception as e:
         raise click.ClickException(f"Extraction failed: {e}") from e
 
@@ -224,6 +234,10 @@ def extract_url(
     except httpx2.HTTPError as e:
         # Network/download failure (DNS, connection, timeout, HTTP status).
         raise click.ClickException(f"Extraction failed (network): {e}") from e
+    except PDFExtractionError as e:
+        raise click.ClickException(f"Extraction failed (PDF): {e}") from e
+    except ModelError as e:
+        raise click.ClickException(f"Extraction failed (model): {e}") from e
     except Exception as e:
         raise click.ClickException(f"Extraction failed: {e}") from e
 

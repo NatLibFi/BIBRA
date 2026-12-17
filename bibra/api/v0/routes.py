@@ -3,6 +3,7 @@
 import logging
 import os
 import tempfile
+from collections.abc import Awaitable
 from typing import Annotated
 
 import httpx2
@@ -10,7 +11,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from pydantic import HttpUrl
 
 from bibra import __version__
-from bibra.backend import BaseBackend
+from bibra.backend import BaseBackend, ModelError, PDFExtractionError
 from bibra.config import ConfigError, ProjectNotFoundError, ProjectRegistry
 from bibra.marc import to_marc
 from bibra.net_security import (
@@ -95,9 +96,38 @@ def _resolve_backend(registry: ProjectRegistry, project_id: str) -> "BaseBackend
         return registry.get_backend(project_id)
     except ProjectNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    except ConfigError as e:
+    except ConfigError:
         logger.exception("Configuration error")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Configuration error")
+
+
+async def _run_backend(
+    coro: Awaitable[PublicationMetadata],
+) -> PublicationMetadata:
+    """Await a backend extraction, mapping backend errors to HTTP status.
+
+    Args:
+        coro: The extraction coroutine to run (e.g. ``backend.extract``).
+
+    Raises:
+        HTTPException: 400 if the input document could not be processed,
+            502 if the model endpoint failed, 500 for any other error.
+    """
+    try:
+        return await coro
+    except PDFExtractionError as e:
+        logger.exception("PDF extraction failed")
+        raise HTTPException(
+            status_code=400, detail="Input document could not be processed"
+        ) from e
+    except ModelError as e:
+        logger.exception("Model call failed")
+        raise HTTPException(
+            status_code=502, detail="Metadata model endpoint failed"
+        ) from e
+    except Exception:
+        logger.exception("Extraction failed")
+        raise HTTPException(status_code=500, detail="Extraction failed")
 
 
 @router.post(
@@ -141,9 +171,9 @@ async def list_projects(registry: Annotated[ProjectRegistry, Depends(get_registr
     """Return a list of configured projects."""
     try:
         raw_projects = registry.list_projects()
-    except ConfigError as e:
+    except ConfigError:
         logger.exception("Configuration error")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Configuration error")
     projects = [
         ProjectInfo(
             id=p["id"],
@@ -161,7 +191,15 @@ async def list_projects(registry: Annotated[ProjectRegistry, Depends(get_registr
     response_model=PublicationMetadata,
     summary="Extract metadata from a file upload",
     tags=["Extraction"],
-    responses={400: {"description": "Bad Request - malformed multipart data"}},
+    responses={
+        400: {
+            "description": (
+                "Bad Request - malformed multipart data, or the input "
+                "document could not be processed"
+            )
+        },
+        502: {"description": "Bad Gateway - the metadata model endpoint failed"},
+    },
 )
 async def extract(
     project_id: str,
@@ -182,6 +220,10 @@ async def extract(
     Returns:
         PublicationMetadata: Extracted metadata as JSON
 
+    Raises:
+        HTTPException: 400 if the input document could not be processed,
+            502 if the model endpoint failed, 500 for any other failure.
+
     Example:
         ```
         curl -X POST "http://localhost:8000/v0/projects/my_project/extract" \
@@ -200,8 +242,7 @@ async def extract(
         # Get backend for the project
         backend = _resolve_backend(registry, project_id)
         # Extract metadata using the backend
-        result = await backend.extract(temp_files, pages=selected_pages)
-        return result
+        return await _run_backend(backend.extract(temp_files, pages=selected_pages))
     finally:
         # Clean up all temporary files
         for tmp_path in temp_files:
@@ -222,14 +263,20 @@ async def extract(
             "description": (
                 "Bad Request - URL or content violates the fetch policy, or "
                 "the pages parameter is syntactically valid but lists page "
-                "0 or more than 8 pages. The detail message is specific to "
-                "the rejection (oversized download, unsupported file type, "
-                "URL rejected by policy, or invalid pages). Pages values "
-                "that do not match the schema pattern are rejected with a "
-                "422."
+                "0 or more than 8 pages, or the downloaded document could "
+                "not be processed. The detail message is specific to the "
+                "rejection (oversized download, unsupported file type, "
+                "URL rejected by policy, or invalid pages); PDF "
+                "extraction failures return a generic message. Pages "
+                "values that do not match the schema pattern are "
+                "rejected with a 422."
             )
         },
-        502: {"description": "Bad Gateway - download failed"},
+        502: {
+            "description": (
+                "Bad Gateway - download failed, or the metadata model endpoint failed"
+            )
+        },
         503: {"description": "Service Unavailable - URL fetching is not configured"},
     },
 )
@@ -262,9 +309,11 @@ async def extract_url(
     Raises:
         HTTPException: 400 if the URL or content violates the fetch policy
             (detail is specific to the rejection: oversized download,
-            unsupported file type, or generic URL rejection), 404 if the
-            project is unknown, 502 if the download fails, 503 if URL
-            fetching is disabled (no proxy/direct configured).
+            unsupported file type, or generic URL rejection), if the pages
+            parameter is invalid, or if the downloaded document could not
+            be processed (generic detail), 404 if the project is unknown,
+            502 if the download fails or the model endpoint failed, 503
+            if URL fetching is disabled (no proxy/direct configured).
     """
     selected_pages = _parse_pages(pages)
     backend = _resolve_backend(registry, project_id)
@@ -293,4 +342,4 @@ async def extract_url(
         logger.exception("HTTP Error downloading %s", safe_url)
         raise HTTPException(status_code=502, detail="Failed to download URL")
 
-    return await backend.extract_from_bytes(data, pages=selected_pages)
+    return await _run_backend(backend.extract_from_bytes(data, pages=selected_pages))

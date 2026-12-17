@@ -10,9 +10,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import ValidationError
 from pydantic_ai import UnexpectedModelBehavior
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models.openai import OpenAIChatModel
 
 from bibra import __version__
+from bibra.backend.base import ModelError, PDFExtractionError
 from bibra.backend.config import GlobalLLMConfig
 from bibra.backend.nuextract import (
     NuExtractBackend,
@@ -131,7 +133,7 @@ class TestNuExtractBackend:
         assert result.type_coar == "research report"
 
     def test_extract_raises_on_llm_exception(self):
-        """Backend should raise exception when LLM fails."""
+        """Backend should raise ModelError when the model returns malformed output."""
 
         async def raise_error(*args, **kwargs):
             raise UnexpectedModelBehavior("Failed to parse response")
@@ -145,7 +147,7 @@ class TestNuExtractBackend:
                 "bibra.backend.nuextract._pdf_pages_to_binary_content",
                 return_value=[MagicMock(media_type="image/png", data=b"fake")],
             ),
-            pytest.raises(UnexpectedModelBehavior),
+            pytest.raises(ModelError, match="Model call failed"),
         ):
             asyncio.run(backend.extract([TEST_PDF_PATH]))
 
@@ -194,19 +196,36 @@ class TestNuExtractBackend:
         finally:
             os.unlink(txt_path)
 
-    def test_extract_handles_pdf_conversion_failure(self):
-        """Backend should handle errors when PDF conversion fails."""
+    def test_extract_raises_on_pdf_conversion_failure(self):
+        """Backend should raise PDFExtractionError when PDF conversion fails."""
         mock_agent = MagicMock()
         mock_agent.run = AsyncMock()
 
         backend = create_backend_with_mock_agent(mock_agent)
 
-        result = asyncio.run(backend.extract(["/nonexistent/path.pdf"]))
+        with pytest.raises(PDFExtractionError):
+            asyncio.run(backend.extract(["/nonexistent/path.pdf"]))
 
-        # Should return empty metadata on failure
-        assert result is not None
-        assert result.title is None
         mock_agent.run.assert_not_called()
+
+    def test_extract_raises_on_model_error(self):
+        """Backend should raise ModelError when the model call fails."""
+
+        async def fail_run(*args, **kwargs):
+            raise ModelAPIError("nuextract3", "upstream 500")
+
+        mock_agent = MagicMock()
+        mock_agent.run = fail_run
+        backend = create_backend_with_mock_agent(mock_agent)
+
+        with (
+            patch(
+                "bibra.backend.nuextract._pdf_pages_to_binary_content",
+                return_value=[MagicMock(media_type="image/png", data=b"fake")],
+            ),
+            pytest.raises(ModelError, match="Model call failed"),
+        ):
+            asyncio.run(backend.extract([TEST_PDF_PATH]))
 
     def test_extract_handles_empty_pdf_pages(self):
         """Backend should return empty metadata when PDF has no extractable pages."""

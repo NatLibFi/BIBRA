@@ -9,7 +9,7 @@
     "cy:verify": "env -u ELECTRON_RUN_AS_NODE npx cypress verify"
   },
   "devDependencies": {
-    "cypress": "^16.3.0"
+    "cypress": "^16.6.0"
   },
   "keywords": [],
   "author": "",
@@ -17,6 +17,6 @@
   "dependencies": {
     "@fortawesome/fontawesome-free": "^7.3.1",
     "bootstrap": "^5.3.9",
-    "vue": "^3.5.46"
+    "vue": "^3.5.48"
   }
 }
